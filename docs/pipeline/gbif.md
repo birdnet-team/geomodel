@@ -72,7 +72,10 @@ stage 1 kept the reported name, stage 3 assigns each record
 
 The unit of evidence is the observer-day: one observer, one date, one resolution-5
 cell. Twenty records of a species by one person on one day count once. Records
-without an observer count as one observer-day per dataset, date and cell. For each
+without an observer count as one observer-day per dataset, date and cell. An
+observer with records in 20 or more cells on one date is a bulk upload under one
+name, such as a national garden bird count, not a person. Those records are left
+out: as one observer-day per cell they would merge many gardens into one list. For each
 species, cell and week:
 
 - `k`: observer-days on which the species was recorded

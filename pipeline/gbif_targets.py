@@ -7,7 +7,9 @@
 The unit of evidence is the **observer-day**: one observer, one date, one H3 cell at
 resolution 5 (~250 km²). However many records an observer makes of a species that
 day, they count once. Records without an observer count as one observer-day per
-dataset, date and cell.
+dataset, date and cell. An observer with records in 20 or more cells on one date is a
+bulk upload under one name (a garden bird count, for example), not a person; those
+records are left out, since merging them would make one list of many gardens.
 
 For a species in a cell and week:
 
@@ -81,6 +83,7 @@ import time
 AVES_CLASS_KEY = 212
 H3_RES = 5
 EBIRD_DATASET = '4fa7b334-ce0d-4e88-aaae-2e0c138d049e'  # eBird Observation Dataset on GBIF
+BULK_CELLS = 20  # an observer with records in this many resolution-5 cells on one date is not one person
 
 
 def h3_parent_sql(res: int) -> str:
@@ -134,6 +137,19 @@ def build(map_dir: str, species_csv: str, out_dir: str, *, half_life: float = 10
     observer = 'CASE WHEN observer = 0 THEN hash(dataset_key)::UBIGINT ELSE observer::UBIGINT END'
     weight = f'pow(0.5, ({ref_year} - year) / {half_life})'
     start = time.time()
+
+    # Bulk uploads: some datasets file a whole survey under one observer name, e.g. a
+    # national garden bird count with tens of thousands of gardens on one weekend. As
+    # observer-days, all gardens of a cell would merge into one list that holds every
+    # species seen in any of them. Records of an observer in BULK_CELLS or more cells on
+    # one date are left out of counts and effort.
+    con.execute(f"""CREATE TABLE bulk AS SELECT observer, year, month, day FROM (
+            SELECT DISTINCT observer, year, month, day, {h3_parent_sql(H3_RES)} AS cell
+            FROM read_parquet({files!r}) WHERE {where} AND observer <> 0)
+        GROUP BY ALL HAVING count(*) >= {BULK_CELLS}""")
+    print(f'bulk uploads: {con.execute("SELECT count(*) FROM bulk").fetchone()[0]} observer-dates in {BULK_CELLS}+ cells '
+          f'left out', f'{time.time() - start:.0f} s', flush=True)
+    not_bulk = 'ANTI JOIN bulk USING (observer, year, month, day)'
 
     region = h3_parent_sql(2)
     if has_names:
@@ -203,7 +219,7 @@ def build(map_dir: str, species_csv: str, out_dir: str, *, half_life: float = 10
         SELECT DISTINCT {h3_parent_sql(H3_RES)} AS cell, week, {'coalesce(m.species_key, -m.taxon_key)' if has_names else 'm.species_key'} AS species_key,
                CASE WHEN m.class_key = {AVES_CLASS_KEY} THEN 'Aves' ELSE {other} END AS grp,
                m.bid AS birdnet_id, year, month, day, {observer} AS obs, m.dataset_key = '{EBIRD_DATASET}' AS eb
-        FROM {source} m LEFT JOIN grp_of t ON t.birdnet_id = m.bid
+        FROM (SELECT * FROM {source} {not_bulk}) m LEFT JOIN grp_of t ON t.birdnet_id = m.bid
         WHERE {where} AND (m.class_key = {AVES_CLASS_KEY}
                            OR (t.birdnet_id IS NOT NULL AND t.grp <> 'Aves' {nonbird_source}))""")
     print('observer-day rows', con.execute('SELECT count(*) FROM od').fetchone()[0],
@@ -249,7 +265,7 @@ def build(map_dir: str, species_csv: str, out_dir: str, *, half_life: float = 10
         SELECT cell, week, 'Other' AS grp, count(*) AS n, sum(w)::FLOAT AS n_w, NULL AS n_species
         FROM (SELECT DISTINCT {h3_parent_sql(H3_RES)} AS cell, week, year, month, day, {observer} AS obs,
                      {weight} AS w
-              FROM read_parquet({files!r})
+              FROM read_parquet({files!r}) {not_bulk}
               WHERE {where} AND dataset_key <> '{EBIRD_DATASET}' {modeled_only})
         GROUP BY cell, week"""
     con.execute(f"COPY ({group_effort}) TO '{out}/effort_res{H3_RES}.parquet' (FORMAT parquet, COMPRESSION zstd)")
