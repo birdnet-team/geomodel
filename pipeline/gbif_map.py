@@ -24,6 +24,7 @@ Output: ``OUT_DIR/part_NNNNNN.parquet`` with the columns
     species_key  int32    GBIF species key, null when GBIF matched the record above species rank
     taxon_key    int32    GBIF key of the name the record was matched to, 0 = unknown
     name         string   reported name reduced to genus and epithet (dictionary-encoded), null = none
+    subsp        string   subspecies epithet of the reported name (dictionary-encoded), null = none
     class_key    int32    GBIF class key (212 = Aves), 0 = unknown
     dataset_key  string   GBIF dataset key (dictionary-encoded)
     observer     uint32   CRC32 of recordedByID or recordedBy, 0 = unknown
@@ -33,7 +34,9 @@ Output: ``OUT_DIR/part_NNNNNN.parquet`` with the columns
 plus ``OUT_DIR/_stats/part_NNNNNN.json`` with row counts per chunk. The reported name
 matters where GBIF's backbone and the model's taxonomy disagree: after a split that
 GBIF lumps, or a genus change GBIF has not followed, the species key alone points to
-the wrong species or to none (stage 3 matches by name first). Records without
+the wrong species or to none (stage 3 matches by name first). The subspecies epithet
+matters after a subspecies has become a species: "Corvus corone cornix" is a Hooded
+Crow (*Corvus cornix*), not a Carrion Crow. Records without
 coordinates, month or day, without both a species key and a name, and records
 flagged with geospatial issues are dropped. Chunk boundaries depend only on ``--chunk-mb``, so an interrupted run
 resumes where it stopped.
@@ -60,6 +63,29 @@ COLUMNS = [
 ]
 OPTIONAL = ['verbatimScientificName', 'taxonKey']  # read when the download has them
 H3_RES = 6
+
+
+NOT_EPITHET = {'auct', 'group', 'sensu', 'lato', 'stricto', 'var', 'subsp', 'ssp', 'cf', 'aff', 'sp', 'spp',
+               'x', 'complex', 'agg', 'forma', 'morph', 'hybrid'}
+
+
+def subspecies_epithet(verbatim: str | None) -> str | None:
+    """Subspecies epithet of a reported scientific name, or None.
+
+    ``Corvus corone cornix`` -> ``cornix``; eBird group names such as
+    ``Setophaga petechia [aestiva Group]`` -> ``aestiva``; ``Parus major subsp. minor``
+    -> ``minor``; slash lists (``auduboni/nigrifrons``) give the first. Authors,
+    qualifiers and hybrids give None.
+    """
+    if not verbatim:
+        return None
+    words = verbatim.split()
+    for w in words[2:4]:
+        w = w.strip('[]()').split('/')[0].rstrip('.,')
+        if w in ('subsp', 'ssp', 'var'):
+            continue
+        return w if w.isalpha() and w.islower() and len(w) > 2 and w not in NOT_EPITHET else None
+    return None
 
 
 def model_week(month: np.ndarray, day: np.ndarray) -> np.ndarray:
@@ -124,8 +150,13 @@ def process_chunk(job: tuple[int, list[str], bytes, pathlib.Path]) -> dict:
         words = pc.list_slice(pc.utf8_split_whitespace(pc.utf8_trim_whitespace(table['verbatimScientificName'])), 0, 2)
         name = pc.binary_join(words, ' ')
         name = pc.if_else(pc.equal(pc.list_value_length(words), 2), pc.utf8_capitalize(name), None)
+        # subspecies epithet, worked out once per distinct reported name
+        verbatim = pc.dictionary_encode(table['verbatimScientificName'].combine_chunks())
+        subsp = pc.take(pa.array([subspecies_epithet(v) for v in verbatim.dictionary.to_pylist()], pa.string()),
+                        verbatim.indices)
     else:
         name = pa.nulls(table.num_rows, pa.string())
+        subsp = pa.nulls(table.num_rows, pa.string())
     taxon = number('taxonKey', pa.int32()) if 'taxonKey' in table.column_names else pa.nulls(table.num_rows, pa.int32())
     keep = pc.and_(pc.and_(pc.is_valid(lat), pc.is_valid(lon)),
                    pc.and_(pc.or_(pc.is_valid(species), pc.is_valid(name)),
@@ -137,8 +168,8 @@ def process_chunk(job: tuple[int, list[str], bytes, pathlib.Path]) -> dict:
     keep = keep.fill_null(False)
 
     table = table.filter(keep)
-    lat, lon, year, month, day, species, name, taxon = (
-        a.filter(keep) for a in (lat, lon, year, month, day, species, name, taxon))
+    lat, lon, year, month, day, species, name, subsp, taxon = (
+        a.filter(keep) for a in (lat, lon, year, month, day, species, name, subsp, taxon))
 
     lat_np, lon_np = lat.to_numpy(), lon.to_numpy()
     cells = np.fromiter((h3.latlng_to_cell(a, b, H3_RES) for a, b in zip(lat_np, lon_np)),
@@ -155,6 +186,7 @@ def process_chunk(job: tuple[int, list[str], bytes, pathlib.Path]) -> dict:
         'taxon_key': pc.fill_null(taxon, 0),
         'name': pc.dictionary_encode(pa.chunked_array([name]).combine_chunks() if isinstance(name, pa.Array)
                                      else name.combine_chunks()),
+        'subsp': pc.dictionary_encode(subsp if isinstance(subsp, pa.Array) else subsp.combine_chunks()),
         'class_key': pc.fill_null(number('classKey', pa.int32()), 0),
         'dataset_key': pc.dictionary_encode(table['datasetKey'].combine_chunks()),
         'observer': observers,

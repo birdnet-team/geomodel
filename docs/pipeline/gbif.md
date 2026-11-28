@@ -23,6 +23,7 @@ block. Each kept record becomes one row:
 | `species_key` | int32 | GBIF species key (null if GBIF matched the name above species rank) |
 | `taxon_key` | int32 | GBIF taxon key of the matched name (0 = unknown) |
 | `name` | string | reported scientific name, genus and epithet (`verbatimScientificName`) |
+| `subsp` | string | subspecies epithet of the reported name, if any |
 | `class_key` | int32 | GBIF class key (212 = birds) |
 | `dataset_key` | string | GBIF dataset key |
 | `observer` | uint32 | hash of `recordedByID`, else `recordedBy` (0 = unknown) |
@@ -54,7 +55,13 @@ its former genus, so a species key can stand for the wrong species or none. When
 stage 1 kept the reported name, stage 3 assigns each record
 
 1. by its reported name, if that is the scientific name or an alias of exactly one
-   model species;
+   model species. A subspecies that is now a species is matched by genus and
+   subspecies epithet: "Corvus corone cornix" is a Hooded Crow (*Corvus cornix*).
+   A binomial without subspecies goes to the species that most records of the same
+   binomial with a subspecies belong to in the H3 resolution-2 region, if there are at
+   least 5 of them and one species has the majority. Where "Setophaga petechia" is
+   reported as subspecies *aestiva*, the plain binomial means American Yellow
+   Warbler, not Mangrove Warbler;
 2. otherwise by its species key, to the model species that the name-matched records
    with that key belong to, in the same H3 resolution-2 region if there are any there
    and overall if not. A lumped key is split by place this way: moorhens in Europe,

@@ -198,11 +198,12 @@ def test_modeled_effort_counts_only_days_with_modeled_species(work):
 
 
 def test_species_matched_by_reported_name(tmp_path):
-    """Lumped GBIF keys are split by place, and genus changes follow the reported name."""
+    """Lumped GBIF keys are split by place, genus changes follow the reported name, and subspecies
+    raised to species take their records and the binomial records around them."""
     import h3
 
     rng = np.random.default_rng(1)
-    europe, kenya = (50.8, 12.9), (-1.3, 36.8)
+    europe, kenya, sweden, spain = (50.8, 12.9), (-1.3, 36.8), (59.3, 18.1), (40.4, -3.7)
     rows = []
     def add(obs, where, dataset, key, name, taxon):
         lat, lng = where[0] + rng.normal(0, 0.2), where[1] + rng.normal(0, 0.2)
@@ -217,6 +218,9 @@ def test_species_matched_by_reported_name(tmp_path):
         # genus change: the stage-2 key 402 has no records; eBird records have no species key, iNat uses the old key 403
         add(400 + i, europe, EBIRD, '', 'Thinornis dubius', '9499')
         add(500 + i, europe, 'inat', '403', 'Charadrius dubius', '403')
+        # hooded crow, a former subspecies: GBIF files it under the carrion crow key 404
+        add(600 + i, sweden, 'inat', '404', 'Corvus corone cornix' if i < 10 else 'Corvus corone', '404')
+        add(700 + i, spain, 'inat', '404', 'Corvus corone corone' if i < 10 else 'Corvus corone', '404')
     cols = COLUMNS + ['verbatimScientificName', 'taxonKey']
     (tmp_path / 'occ.txt').write_text('\t'.join(cols) + '\n' + '\n'.join('\t'.join(r) for r in rows) + '\n')
     with open(tmp_path / 'occ.txt', 'rb') as f:
@@ -228,6 +232,8 @@ def test_species_matched_by_reported_name(tmp_path):
         dict(birdnet_id='BN40002', scientific_name='Gallinula galeata', taxon_group='Aves', gbif_key=''),
         dict(birdnet_id='BN40003', scientific_name='Thinornis dubius', taxon_group='Aves', gbif_key='402',
              aliases='Charadrius dubius'),
+        dict(birdnet_id='BN40004', scientific_name='Corvus corone', taxon_group='Aves', gbif_key='404'),
+        dict(birdnet_id='BN40005', scientific_name='Corvus cornix', taxon_group='Aves', gbif_key=''),
     ]).to_csv(tmp_path / 'species.csv', index=False)
     run('-m', 'pipeline.gbif_targets', f'{tmp_path}/map', f'{tmp_path}/species.csv', f'{tmp_path}/t',
         '--effort', 'naturalist', '--threads', '1', '--mem', '1GB')
@@ -238,5 +244,8 @@ def test_species_matched_by_reported_name(tmp_path):
     assert k.get(('BN40001', True), 0) == 80 and ('BN40001', False) not in k  # eBird + iNat in Europe, none in Kenya
     assert k.get(('BN40002', False), 0) == 80 and ('BN40002', True) not in k  # the gallinule gets its records back
     assert k.get(('BN40003', True), 0) == 80  # by name without a key, and through the old key
+    crows = sp[sp.birdnet_id.isin(['BN40004', 'BN40005'])].assign(lat=lambda d: d.cell.map(lat))
+    assert crows[crows.lat > 55].groupby('birdnet_id').k.sum().to_dict() == {'BN40005': 40}  # Sweden: hooded
+    assert crows[crows.lat < 45].groupby('birdnet_id').k.sum().to_dict() == {'BN40004': 40}  # Spain: carrion
     e = pd.read_parquet(f'{tmp_path}/t/effort_res5.parquet')
     assert (sp.merge(e, on=['cell', 'week', 'grp']).eval('k <= n')).all()

@@ -55,7 +55,12 @@ for the wrong species or none. When stage 1 kept the reported name, a record is
 assigned, in this order,
 
 1. by its reported name, if that is the scientific name or a former name (``aliases``)
-   of exactly one model species;
+   of exactly one model species. With a subspecies epithet, genus + subspecies is tried
+   first ("Corvus corone cornix" is *Corvus cornix*). Without one, the binomial goes to
+   the species that most records of the same binomial with a subspecies belong to in
+   the H3 resolution-2 region (at least 5 such records and a majority), else to its own
+   species: where GBIF's "Setophaga petechia" is reported with subspecies *aestiva*, it
+   is an American Yellow Warbler, not a Mangrove Warbler;
 2. by its species key, to the model species that the name-matched records with that
    key belong to: in the same H3 resolution-2 region if any there, else overall (so
    a lumped key is split by place: moorhens in Europe, gallinules in the Americas);
@@ -111,7 +116,8 @@ def build(map_dir: str, species_csv: str, out_dir: str, *, half_life: float = 10
     con = duckdb.connect()
     con.execute(f"SET threads={threads}; SET memory_limit='{mem}'; SET temp_directory='{out}/_tmp'; "
                 f"SET max_temp_directory_size='{temp_limit}'; SET preserve_insertion_order=false")
-    has_names = 'name' in [r[0] for r in con.execute(f"DESCRIBE SELECT * FROM read_parquet('{files[0]}')").fetchall()]
+    map_cols = [r[0] for r in con.execute(f"DESCRIBE SELECT * FROM read_parquet('{files[0]}')").fetchall()]
+    has_names, has_subsp = 'name' in map_cols, 'subsp' in map_cols
 
     # One GBIF key can stand for several BirdNET species when GBIF lumps a split;
     # stage 2 only keeps keys that are unique, min() just makes the choice explicit.
@@ -142,11 +148,34 @@ def build(map_dir: str, species_csv: str, out_dir: str, *, half_life: float = 10
             FROM (SELECT scientific_name AS name, birdnet_id FROM read_csv_auto('{species_csv}', all_varchar=true)
                   {alias})
             WHERE name IS NOT NULL AND name <> '' GROUP BY 1 HAVING count(DISTINCT birdnet_id) = 1""")
+        # Subspecies raised to species: genus + subspecies epithet names a model species
+        # ("Corvus corone cornix" -> Corvus cornix). Per region, these records also decide
+        # where the plain binomial means which species: where most records of "Corvus corone"
+        # with a subspecies are cornix, the ones without are Hooded Crows too.
+        name_of = 'n.birdnet_id'
+        joins = 'LEFT JOIN names n USING (name)'
+        if has_subsp:
+            trinomial = "split_part(m.name, ' ', 1) || ' ' || m.subsp"
+            con.execute(f"""CREATE TABLE name_vote AS
+                SELECT m.name, {region} AS region, s.birdnet_id, count(*) AS c
+                FROM read_parquet({files!r}) m JOIN names s ON s.name = {trinomial}
+                WHERE {where} AND m.subsp IS NOT NULL GROUP BY ALL""")
+            con.execute("""CREATE TABLE name_region_top AS
+                SELECT name, region, arg_max(birdnet_id, c) AS birdnet_id FROM name_vote
+                GROUP BY ALL HAVING sum(c) >= 5 AND 2 * max(c) > sum(c)""")
+            changed = con.execute("""SELECT count(*), count(DISTINCT v.name) FROM name_region_top v
+                                     LEFT JOIN names n USING (name) WHERE n.birdnet_id IS DISTINCT FROM v.birdnet_id""").fetchone()
+            print(f'subspecies: {changed[1]} reported names mean another species in {changed[0]} regions',
+                  f'{time.time() - start:.0f} s', flush=True)
+            name_of = 'coalesce(s.birdnet_id, v.birdnet_id, n.birdnet_id)'
+            joins = (f"""LEFT JOIN names s ON s.name = {trinomial}
+                LEFT JOIN name_region_top v ON v.name = m.name AND v.region = {region}
+                LEFT JOIN names n ON n.name = m.name""")
         # what the name-matched records of each species key are, per region
         con.execute(f"""CREATE TABLE key_region AS
-            SELECT species_key, {region} AS region, n.birdnet_id, count(*) AS c
-            FROM read_parquet({files!r}) m JOIN names n USING (name)
-            WHERE {where} AND species_key IS NOT NULL GROUP BY ALL""")
+            SELECT species_key, {region} AS region, {name_of} AS birdnet_id, count(*) AS c
+            FROM read_parquet({files!r}) m {joins}
+            WHERE {where} AND species_key IS NOT NULL AND {name_of} IS NOT NULL GROUP BY ALL""")
         con.execute("""CREATE TABLE key_region_top AS
             SELECT species_key, region, arg_max(birdnet_id, c) AS birdnet_id FROM key_region GROUP BY ALL""")
         con.execute("""CREATE TABLE key_top AS
@@ -157,9 +186,9 @@ def build(map_dir: str, species_csv: str, out_dir: str, *, half_life: float = 10
         print(f'name matching: {con.execute("SELECT count(*) FROM key_top").fetchone()[0]} species keys explained by '
               f'reported names, {moved} of them assigned to another species than in the stage-2 table',
               f'{time.time() - start:.0f} s', flush=True)
-        source = f"""(SELECT m.*, coalesce(n.birdnet_id, r.birdnet_id, k.birdnet_id, t0.birdnet_id) AS bid
+        source = f"""(SELECT m.*, coalesce({name_of}, r.birdnet_id, k.birdnet_id, t0.birdnet_id) AS bid
             FROM read_parquet({files!r}) m
-            LEFT JOIN names n USING (name)
+            {joins}
             LEFT JOIN key_region_top r ON r.species_key = m.species_key AND r.region = {region}
             LEFT JOIN key_top k ON k.species_key = m.species_key
             LEFT JOIN tax t0 ON t0.species_key = m.species_key)"""
