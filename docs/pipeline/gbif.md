@@ -20,15 +20,18 @@ block. Each kept record becomes one row:
 | `cell6` | uint64 | H3 cell at resolution 6 |
 | `year`, `month`, `day` | int16, int8, int8 | date (`year` 0 = unknown) |
 | `week` | int8 | model week 1-48 |
-| `species_key` | int32 | GBIF species key |
+| `species_key` | int32 | GBIF species key (null if GBIF matched the name above species rank) |
+| `taxon_key` | int32 | GBIF taxon key of the matched name (0 = unknown) |
+| `name` | string | reported scientific name, genus and epithet (`verbatimScientificName`) |
 | `class_key` | int32 | GBIF class key (212 = birds) |
 | `dataset_key` | string | GBIF dataset key |
 | `observer` | uint32 | hash of `recordedByID`, else `recordedBy` (0 = unknown) |
 | `unc_m` | uint32 | coordinate uncertainty in meters (0 = unknown) |
 | `n_ind` | int32 | individual count (0 = unknown) |
 
-Records without coordinates, species, month or day are dropped, as are records GBIF
-flags with geospatial issues. Per block, `_stats/part_*.json` counts what came in and
+Records without coordinates, month or day are dropped, as are records with neither a
+species key nor a two-word reported name, and records GBIF flags with geospatial
+issues. `taxon_key` and `name` are read when the download has those columns. Per block, `_stats/part_*.json` counts what came in and
 what was kept. Block boundaries depend only on the block size, so a run that stops
 resumes at the next missing block.
 
@@ -42,6 +45,21 @@ multi-terabyte archive.
 ```bash
 python -m pipeline.gbif_targets data/gbif_map data/species.csv data/targets --effort naturalist
 ```
+
+### Species of a record
+
+GBIF's backbone and the BirdNET taxonomy disagree for recent splits and genus
+changes. GBIF may lump two species the model keeps apart, or file a species under
+its former genus, so a species key can stand for the wrong species or none. When
+stage 1 kept the reported name, stage 3 assigns each record
+
+1. by its reported name, if that is the scientific name or an alias of exactly one
+   model species;
+2. otherwise by its species key, to the model species that the name-matched records
+   with that key belong to, in the same H3 resolution-2 region if there are any there
+   and overall if not. A lumped key is split by place this way: moorhens in Europe,
+   gallinules in the Americas;
+3. otherwise by its species key through the stage-2 table.
 
 ### Observer-days
 
