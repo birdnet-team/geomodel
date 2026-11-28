@@ -23,7 +23,7 @@ Output: ``OUT_DIR/part_NNNNNN.parquet`` with the columns
     week         int8     model week 1-48 (four per month, see ``model_week``)
     species_key  int32    GBIF species key, null when GBIF matched the record above species rank
     taxon_key    int32    GBIF key of the name the record was matched to, 0 = unknown
-    name         string   reported name reduced to genus and epithet (dictionary-encoded), null = none
+    name         string   reported name reduced to genus and epithet, subgenus dropped (dictionary-encoded), null = none
     subsp        string   subspecies epithet of the reported name (dictionary-encoded), null = none
     class_key    int32    GBIF class key (212 = Aves), 0 = unknown
     dataset_key  string   GBIF dataset key (dictionary-encoded)
@@ -69,23 +69,30 @@ NOT_EPITHET = {'auct', 'group', 'sensu', 'lato', 'stricto', 'var', 'subsp', 'ssp
                'x', 'complex', 'agg', 'forma', 'morph', 'hybrid'}
 
 
-def subspecies_epithet(verbatim: str | None) -> str | None:
-    """Subspecies epithet of a reported scientific name, or None.
+def parse_name(verbatim: str | None) -> tuple[str | None, str | None]:
+    """Genus + epithet and subspecies epithet of a reported scientific name.
 
-    ``Corvus corone cornix`` -> ``cornix``; eBird group names such as
-    ``Setophaga petechia [aestiva Group]`` -> ``aestiva``; ``Parus major subsp. minor``
-    -> ``minor``; slash lists (``auduboni/nigrifrons``) give the first. Authors,
-    qualifiers and hybrids give None.
+    ``Corvus corone cornix`` -> (``Corvus corone``, ``cornix``); a subgenus is dropped
+    (``Rhipidura (Sauloprocta) leucophrys`` -> ``Rhipidura leucophrys``); eBird group
+    names such as ``Setophaga petechia [aestiva Group]`` give ``aestiva``;
+    ``Parus major subsp. minor`` gives ``minor``; slash lists (``auduboni/nigrifrons``)
+    give the first. Authors and qualifiers give no subspecies, hybrids no name. The
+    genus is capitalized and the epithet lower case.
     """
     if not verbatim:
-        return None
-    words = verbatim.split()
+        return None, None
+    words = [w.rstrip(',;') for w in verbatim.split()]
+    if len(words) > 2 and words[1].startswith('(') and words[1].endswith(')'):
+        del words[1]
+    if len(words) < 2 or not words[0] or 'x' in words or '×' in words:  # hybrids belong to neither parent
+        return None, None
+    name = words[0].capitalize() + ' ' + words[1].lower()
     for w in words[2:4]:
-        w = w.strip('[]()').split('/')[0].rstrip('.,')
+        w = w.strip('[]()').split('/')[0].rstrip('.')
         if w in ('subsp', 'ssp', 'var'):
             continue
-        return w if w.isalpha() and w.islower() and len(w) > 2 and w not in NOT_EPITHET else None
-    return None
+        return name, (w if w.isalpha() and w.islower() and len(w) > 2 and w not in NOT_EPITHET else None)
+    return name, None
 
 
 def model_week(month: np.ndarray, day: np.ndarray) -> np.ndarray:
@@ -146,14 +153,11 @@ def process_chunk(job: tuple[int, list[str], bytes, pathlib.Path]) -> dict:
         raise RuntimeError(f'chunk {index}: {error}') from error
 
     if 'verbatimScientificName' in table.column_names:
-        # genus and epithet only: authors, years and subspecies dropped, genus capitalized, epithet lower case
-        words = pc.list_slice(pc.utf8_split_whitespace(pc.utf8_trim_whitespace(table['verbatimScientificName'])), 0, 2)
-        name = pc.binary_join(words, ' ')
-        name = pc.if_else(pc.equal(pc.list_value_length(words), 2), pc.utf8_capitalize(name), None)
-        # subspecies epithet, worked out once per distinct reported name
+        # name and subspecies, worked out once per distinct reported name
         verbatim = pc.dictionary_encode(table['verbatimScientificName'].combine_chunks())
-        subsp = pc.take(pa.array([subspecies_epithet(v) for v in verbatim.dictionary.to_pylist()], pa.string()),
-                        verbatim.indices)
+        parsed = [parse_name(v) for v in verbatim.dictionary.to_pylist()]
+        name = pc.take(pa.array([n for n, _ in parsed], pa.string()), verbatim.indices)
+        subsp = pc.take(pa.array([s for _, s in parsed], pa.string()), verbatim.indices)
     else:
         name = pa.nulls(table.num_rows, pa.string())
         subsp = pa.nulls(table.num_rows, pa.string())
@@ -184,8 +188,7 @@ def process_chunk(job: tuple[int, list[str], bytes, pathlib.Path]) -> dict:
         'week': model_week(month.to_numpy(), day.to_numpy()),
         'species_key': species,
         'taxon_key': pc.fill_null(taxon, 0),
-        'name': pc.dictionary_encode(pa.chunked_array([name]).combine_chunks() if isinstance(name, pa.Array)
-                                     else name.combine_chunks()),
+        'name': pc.dictionary_encode(name if isinstance(name, pa.Array) else name.combine_chunks()),
         'subsp': pc.dictionary_encode(subsp if isinstance(subsp, pa.Array) else subsp.combine_chunks()),
         'class_key': pc.fill_null(number('classKey', pa.int32()), 0),
         'dataset_key': pc.dictionary_encode(table['datasetKey'].combine_chunks()),

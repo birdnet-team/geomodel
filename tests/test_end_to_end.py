@@ -249,3 +249,14 @@ def test_species_matched_by_reported_name(tmp_path):
     assert crows[crows.lat < 45].groupby('birdnet_id').k.sum().to_dict() == {'BN40004': 40}  # Spain: carrion
     e = pd.read_parquet(f'{tmp_path}/t/effort_res5.parquet')
     assert (sp.merge(e, on=['cell', 'week', 'grp']).eval('k <= n')).all()
+
+
+def test_parse_reported_name():
+    from pipeline.gbif_map import parse_name
+    assert parse_name('Corvus corone cornix (Linnaeus, 1758)') == ('Corvus corone', 'cornix')
+    assert parse_name('Rhipidura (Sauloprocta) leucophrys') == ('Rhipidura leucophrys', None)
+    assert parse_name('Setophaga petechia [aestiva Group]') == ('Setophaga petechia', 'aestiva')
+    assert parse_name('Parus major subsp. minor') == ('Parus major', 'minor')
+    assert parse_name('Larus argentatus Pontoppidan, 1763') == ('Larus argentatus', None)
+    assert parse_name('Anas platyrhynchos x Anas acuta') == (None, None)
+    assert parse_name('Corvus') == (None, None)

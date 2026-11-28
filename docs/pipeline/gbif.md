@@ -22,7 +22,7 @@ block. Each kept record becomes one row:
 | `week` | int8 | model week 1-48 |
 | `species_key` | int32 | GBIF species key (null if GBIF matched the name above species rank) |
 | `taxon_key` | int32 | GBIF taxon key of the matched name (0 = unknown) |
-| `name` | string | reported scientific name, genus and epithet (`verbatimScientificName`) |
+| `name` | string | reported scientific name (`verbatimScientificName`), genus and epithet, subgenus dropped; none for hybrids |
 | `subsp` | string | subspecies epithet of the reported name, if any |
 | `class_key` | int32 | GBIF class key (212 = birds) |
 | `dataset_key` | string | GBIF dataset key |
