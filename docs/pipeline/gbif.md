@@ -44,7 +44,8 @@ multi-terabyte archive.
 ## Stage 3: encounter rates
 
 ```bash
-python -m pipeline.gbif_targets data/gbif_map data/species.csv data/targets --effort naturalist
+python -m pipeline.gbif_targets data/gbif_map data/species.csv data/targets --effort naturalist \
+    --name-evidence data/name_evidence.csv
 ```
 
 ### Species of a record
@@ -57,16 +58,52 @@ stage 1 kept the reported name, stage 3 assigns each record
 1. by its reported name, if that is the scientific name or an alias of exactly one
    model species. A subspecies that is now a species is matched by genus and
    subspecies epithet: "Corvus corone cornix" is a Hooded Crow (*Corvus cornix*).
-   A binomial without subspecies goes to the species that most records of the same
-   binomial with a subspecies belong to in the H3 resolution-2 region, if there are at
-   least 5 of them and one species has the majority. Where "Setophaga petechia" is
-   reported as subspecies *aestiva*, the plain binomial means American Yellow
-   Warbler, not Mangrove Warbler;
+   A binomial without subspecies that has such a split species goes by a vote in the
+   H3 resolution-2 region. Three kinds of record vote: records of the binomial with
+   a subspecies that is a model species, records under the name of a species split
+   from it, and records of the binomial with any other subspecies, which count for
+   the species of their GBIF key ("Anser fabalis rossicus" has the key of the Tundra
+   Bean Goose, *Anser serrirostris*) or else for the binomial's own species. The binomial goes to the species with the majority
+   if there are at least 5 votes. eBird's checklists report the American Yellow
+   Warbler as "Setophaga petechia"; where other datasets report "Setophaga aestiva",
+   these records are American Yellow Warblers, and where they report Caribbean
+   subspecies of *petechia*, Mangrove Warblers. The vote does not apply to a dataset
+   that has records under the name of the species that won: eBird reports the
+   Iberian Chiffchaff as "Phylloscopus ibericus", so its "Phylloscopus collybita"
+   is the Common Chiffchaff everywhere;
 2. otherwise by its species key, to the model species that the name-matched records
    with that key belong to, in the same H3 resolution-2 region if there are any there
    and overall if not. A lumped key is split by place this way: moorhens in Europe,
    gallinules in the Americas;
 3. otherwise by its species key through the stage-2 table.
+
+#### Evidence for split names
+
+eBird's checklists make up most bird records and carry no subspecies. For a split
+that the other datasets do not show, nothing in the download says which species a
+reported name means in a region: the Western Marsh Wren is reported as "Cistothorus
+palustris" throughout. `--name-evidence` adds votes from outside the download: a CSV
+`name, region, birdnet_id, n` with the number of records of a model species in an
+H3 resolution-2 region, counted for the reported name that covers it.
+`data/name_evidence.csv` holds these counts for 330 reported names. It is made from
+the coordinates of sound recordings that are labelled in the model's taxonomy:
+
+```bash
+python -m pipeline.name_evidence data/gbif_map data/species.csv recordings.parquet data/name_evidence.csv \
+    --splits data/name_splits.csv
+```
+
+The names and the species each can mean come from the subspecies records in the
+stage-1 output and from `data/name_splits.csv` (`reported_name, scientific_name`),
+which lists splits that no subspecies record shows. A region without enough votes
+takes the species that the decided regions within two rings of it voted for, if one
+has the majority.
+
+Stage 3 writes the votes and the decisions next to the targets for review:
+`name_votes.parquet` (`name, region, birdnet_id, kind, votes`, with `kind` one of
+`subspecies`, `split name`, `other subspecies`, `evidence`) and `name_regions.parquet`
+(`name, region, birdnet_id, how`, with `how` either `vote` or `neighbours`). Regions
+are H3 resolution-2 indexes.
 
 ### Observer-days
 

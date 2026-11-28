@@ -36,7 +36,9 @@ notable birds (a sparrowhawk, a flock of bramblings) and leave out common ones, 
 an observer-day with only a sparrowhawk makes it look common. ``--bird-source ebird``
 counts birds (species and effort) from eBird's checklists only. ``prefer-ebird`` does
 so in every cell and week with at least ``--min-ebird`` eBird observer-days and uses
-all datasets elsewhere, so places with few eBird checklists keep their data.
+all datasets elsewhere, so places with few eBird checklists keep their data. Species
+that eBird's dataset never reports (it leaves out sensitive species) keep their
+records from the other datasets everywhere.
 
 ``--effort modeled`` narrows that effort to observer-days on which a species of the
 model (any group, birds included) was recorded, so a day spent photographing plants
@@ -58,11 +60,15 @@ assigned, in this order,
 
 1. by its reported name, if that is the scientific name or a former name (``aliases``)
    of exactly one model species. With a subspecies epithet, genus + subspecies is tried
-   first ("Corvus corone cornix" is *Corvus cornix*). Without one, the binomial goes to
-   the species that most records of the same binomial with a subspecies belong to in
-   the H3 resolution-2 region (at least 5 such records and a majority), else to its own
-   species: where GBIF's "Setophaga petechia" is reported with subspecies *aestiva*, it
-   is an American Yellow Warbler, not a Mangrove Warbler;
+   first ("Corvus corone cornix" is *Corvus cornix*). Without one, a binomial that has
+   such a split species goes by a vote in the H3 resolution-2 region (at least 5 votes
+   and a majority), else to its own species. Votes are its records with a subspecies
+   that is a model species, records under the name of a species split from it, and its
+   records with any other subspecies, which count for the species of their GBIF key
+   ("Anser fabalis rossicus": Tundra Bean Goose) or else for its own species. eBird's
+   checklists report the American Yellow Warbler as "Setophaga petechia": where other
+   datasets report "Setophaga aestiva" these are American Yellow Warblers, where they
+   report Caribbean subspecies of *petechia*, Mangrove Warblers;
 2. by its species key, to the model species that the name-matched records with that
    key belong to: in the same H3 resolution-2 region if any there, else overall (so
    a lumped key is split by place: moorhens in Europe, gallinules in the Americas);
@@ -100,8 +106,9 @@ def h3_parent_sql(res: int) -> str:
 def build(map_dir: str, species_csv: str, out_dir: str, *, half_life: float = 10.0, ref_year: int = 2026,
           min_year: int = 0, max_year: int = 0, effort: str = 'group', bird_source: str = 'all',
           min_ebird: int = 5, threads: int = 8, mem: str = '24GB', temp_limit: str = '300GB',
-          limit_files: int = 0) -> None:
+          limit_files: int = 0, name_evidence: str | None = None) -> None:
     import duckdb
+    import h3
 
     out = pathlib.Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -173,19 +180,91 @@ def build(map_dir: str, species_csv: str, out_dir: str, *, half_life: float = 10
         if has_subsp:
             trinomial = "split_part(m.name, ' ', 1) || ' ' || m.subsp"
             con.execute(f"""CREATE TABLE name_vote AS
-                SELECT m.name, {region} AS region, s.birdnet_id, count(*) AS c
+                SELECT m.name, {region} AS region, s.birdnet_id, count(*) AS c, 'subspecies' AS kind
                 FROM read_parquet({files!r}) m JOIN names s ON s.name = {trinomial}
                 WHERE {where} AND m.subsp IS NOT NULL GROUP BY ALL""")
+            # Datasets on an older taxonomy report a split species under the lumped name
+            # without a subspecies ("Setophaga petechia" for the American Yellow Warbler).
+            # Two more kinds of record vote on such a name: records under the name of a
+            # species split from it ("Setophaga aestiva"), and its records with a subspecies
+            # that is not a model species.
+            con.execute("""CREATE TABLE split AS
+                SELECT DISTINCT v.name AS parent, v.birdnet_id AS child FROM name_vote v
+                LEFT JOIN names n USING (name) WHERE n.birdnet_id IS DISTINCT FROM v.birdnet_id""")
+            if name_evidence:
+                # votes from outside the download (NAME_EVIDENCE): places where a species was
+                # recorded under the model's taxonomy, counted per region for the reported
+                # name that covers it
+                con.execute(f"""CREATE TABLE evidence AS
+                    SELECT name, ('0x' || region)::BIGINT::UBIGINT AS region, birdnet_id, n::BIGINT AS c
+                    FROM read_csv_auto('{name_evidence}', all_varchar=true)""")
+                con.execute("""INSERT INTO split SELECT DISTINCT e.name, e.birdnet_id FROM evidence e
+                    LEFT JOIN names n USING (name) WHERE n.birdnet_id IS DISTINCT FROM e.birdnet_id
+                      AND (e.name, e.birdnet_id) NOT IN (SELECT (parent, child) FROM split)""")
+                con.execute("INSERT INTO name_vote SELECT name, region, birdnet_id, c, 'evidence' FROM evidence")
+            # other subspecies: the species of the record's key if that species is one the
+            # name can mean ("Anser fabalis rossicus" has the key of the Tundra Bean Goose,
+            # Anser serrirostris), else the name's own species. A key alone does not make a
+            # link: GBIF files some subspecies under a species they no longer belong to.
+            con.execute(f"""INSERT INTO name_vote
+                SELECT m.name, {region} AS region, coalesce(p.child, n.birdnet_id) AS birdnet_id, count(*) AS c,
+                       'other subspecies' AS kind
+                FROM read_parquet({files!r}) m LEFT JOIN names n ON n.name = m.name
+                LEFT JOIN tax t ON t.species_key = m.species_key
+                LEFT JOIN split p ON p.parent = m.name AND p.child = t.birdnet_id
+                WHERE {where} AND m.subsp IS NOT NULL AND coalesce(p.child, n.birdnet_id) IS NOT NULL
+                  AND m.name IN (SELECT parent FROM split)
+                  AND {trinomial} NOT IN (SELECT name FROM names) GROUP BY ALL""")
+            con.execute(f"""INSERT INTO name_vote
+                SELECT p.parent, {region} AS region, p.child, count(*) AS c, 'split name' AS kind
+                FROM read_parquet({files!r}) m JOIN names n ON n.name = m.name
+                JOIN split p ON p.child = n.birdnet_id AND p.parent <> m.name
+                WHERE {where} GROUP BY ALL""")
+            # the votes and the decisions, for review
+            con.execute(f"""COPY (SELECT name, region, birdnet_id, kind, sum(c) AS votes FROM name_vote
+                GROUP BY ALL ORDER BY ALL) TO '{out}/name_votes.parquet' (FORMAT parquet)""")
+            con.execute("""CREATE OR REPLACE TABLE name_vote AS
+                SELECT name, region, birdnet_id, sum(c) AS c FROM name_vote GROUP BY ALL""")
             con.execute("""CREATE TABLE name_region_top AS
-                SELECT name, region, arg_max(birdnet_id, c) AS birdnet_id FROM name_vote
+                SELECT name, region, arg_max(birdnet_id, c) AS birdnet_id, 'vote' AS how FROM name_vote
                 GROUP BY ALL HAVING sum(c) >= 5 AND 2 * max(c) > sum(c)""")
+            # A region without enough votes takes the species that the decided regions within
+            # two rings of it voted for, if one has the majority: splits follow geography.
+            decided = {}
+            for lumped, reg, bid, c in con.execute("""SELECT v.name, v.region, v.birdnet_id, t.c FROM name_region_top v
+                    JOIN (SELECT name, region, sum(c) AS c FROM name_vote GROUP BY ALL) t USING (name, region)""").fetchall():
+                decided.setdefault(lumped, {})[h3.int_to_str(reg)] = (bid, c)
+            filled = []
+            for lumped, regions in decided.items():
+                nearby = {}
+                for reg, (bid, c) in regions.items():
+                    first = set(h3.grid_disk(reg, 1))
+                    for near_reg in h3.grid_disk(reg, 2):
+                        if near_reg not in regions:
+                            nearby.setdefault(near_reg, {}).setdefault(bid, 0.0)
+                            nearby[near_reg][bid] += c if near_reg in first else c / 2
+                for reg, votes in nearby.items():
+                    best = max(votes, key=votes.get)
+                    if 2 * votes[best] > sum(votes.values()):
+                        filled.append((lumped, h3.str_to_int(reg), best))
+            if filled:
+                con.executemany("INSERT INTO name_region_top VALUES (?, ?::UBIGINT, ?, 'neighbours')", filled)
+            con.execute(f"COPY (SELECT * FROM name_region_top ORDER BY ALL) TO '{out}/name_regions.parquet' (FORMAT parquet)")
             changed = con.execute("""SELECT count(*), count(DISTINCT v.name) FROM name_region_top v
                                      LEFT JOIN names n USING (name) WHERE n.birdnet_id IS DISTINCT FROM v.birdnet_id""").fetchone()
             print(f'subspecies: {changed[1]} reported names mean another species in {changed[0]} regions',
                   f'{time.time() - start:.0f} s', flush=True)
-            name_of = 'coalesce(s.birdnet_id, v.birdnet_id, n.birdnet_id)'
+            # A dataset that reports the split species under its own name does not lump:
+            # eBird has "Phylloscopus ibericus", so its "Phylloscopus collybita" is the Common
+            # Chiffchaff also where most subspecies records are ibericus. The vote applies
+            # to datasets with fewer than 5 records under the name of the species that won.
+            con.execute(f"""CREATE TABLE splits_it AS
+                SELECT m.dataset_key, n.birdnet_id FROM read_parquet({files!r}) m JOIN names n ON n.name = m.name
+                WHERE {where} AND n.birdnet_id IN (SELECT child FROM split) GROUP BY ALL HAVING count(*) >= 5""")
+            name_of = 'coalesce(s.birdnet_id, CASE WHEN u.birdnet_id IS NULL THEN v.birdnet_id END, n.birdnet_id)'
             joins = (f"""LEFT JOIN names s ON s.name = {trinomial}
                 LEFT JOIN name_region_top v ON v.name = m.name AND v.region = {region}
+                LEFT JOIN splits_it u ON u.dataset_key = m.dataset_key AND u.birdnet_id = v.birdnet_id
                 LEFT JOIN names n ON n.name = m.name""")
         # what the name-matched records of each species key are, per region
         con.execute(f"""CREATE TABLE key_region AS
@@ -229,7 +308,11 @@ def build(map_dir: str, species_csv: str, out_dir: str, *, half_life: float = 10
     if bird_source == 'ebird':
         con.execute("DELETE FROM od WHERE grp = 'Aves' AND NOT eb")
     elif bird_source == 'prefer-ebird':
-        con.execute(f"""DELETE FROM od WHERE grp = 'Aves' AND NOT eb AND (cell, week) IN (
+        # Species that eBird's dataset never reports (it leaves out sensitive species such
+        # as the Great Green Macaw and the Gyrfalcon) keep their records from the other datasets.
+        con.execute("CREATE TEMP TABLE in_ebird AS SELECT DISTINCT birdnet_id FROM od WHERE eb AND birdnet_id IS NOT NULL")
+        con.execute(f"""DELETE FROM od WHERE grp = 'Aves' AND NOT eb
+            AND (birdnet_id IS NULL OR birdnet_id IN (SELECT birdnet_id FROM in_ebird)) AND (cell, week) IN (
             SELECT cell, week FROM (SELECT DISTINCT cell, week, year, month, day, obs FROM od
                                     WHERE grp = 'Aves' AND eb)
             GROUP BY cell, week HAVING count(*) >= {min_ebird})""")
@@ -292,6 +375,8 @@ def main(argv: list[str] | None = None) -> None:
                         help="birds from every dataset, from eBird's checklists only, or from eBird where a "
                              'cell and week has at least --min-ebird eBird observer-days')
     parser.add_argument('--min-ebird', type=int, default=5, help='eBird observer-days for prefer-ebird')
+    parser.add_argument('--name-evidence', help='CSV (name, region, birdnet_id, n): records of a model species '
+                        'in an H3 resolution-2 region that vote on what a reported name means there')
     parser.add_argument('--limit-files', type=int, default=0, help='read only the first N parts (tests)')
     parser.add_argument('--threads', type=int, default=8)
     parser.add_argument('--mem', default='24GB', help='DuckDB memory limit')
@@ -299,7 +384,7 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     build(args.map_dir, args.species_csv, args.out, half_life=args.half_life, ref_year=args.ref_year,
           min_year=args.min_year, max_year=args.max_year, effort=args.effort, bird_source=args.bird_source,
-          min_ebird=args.min_ebird, threads=args.threads,
+          min_ebird=args.min_ebird, name_evidence=args.name_evidence, threads=args.threads,
           mem=args.mem, temp_limit=args.temp_limit, limit_files=args.limit_files)
 
 

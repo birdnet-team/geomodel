@@ -8,6 +8,8 @@
 # small curated inputs the code reads are tracked.
 data/*
 !data/ubiquitous.csv
+!data/name_splits.csv
+!data/name_evidence.csv
 species-data/
 runs/
 
