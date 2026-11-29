@@ -19,23 +19,28 @@ $$
 \text{logit}(\text{score}) = \text{logit}(a) + s \cdot (\log_{10} r - \log_{10} f_0)
 $$
 
-with $f_0 = 0.003$, $a = 0.1$ and $s = 3$. A species reported on 0.3 % of checklists
-scores 0.1, and every factor of ten in rate moves the score by three logit units.
+with $f_0 = 0.003$, $a = 0.1$ and $s = 2.5$. A species reported on 0.3 % of checklists
+scores 0.1, and every factor of ten in rate moves the score by 2.5 logit units.
 
 | encounter rate | score |
 |---|---|
-| 0.0001 (1 in 10,000) | 0.001 |
+| 0.0001 (1 in 10,000) | 0.003 |
 | 0.001 | 0.03 |
 | 0.003 | 0.10 |
-| 0.01 | 0.35 |
-| 0.03 | 0.69 |
-| 0.1 | 0.91 |
-| 0.3 | 0.98 |
+| 0.01 | 0.29 |
+| 0.03 | 0.58 |
+| 0.1 | 0.83 |
+| 0.3 | 0.94 |
+| 1 | 0.98 |
 
-Species seen on one checklist in a hundred sit in the middle of the range, species
-seen on every third checklist at the top, and the long tail of rare visitors well
-below the line. The curve is stored in the release checkpoint (`score_curve`) and
-applied in the exported graph, so every format returns the same scores.
+Species seen on one checklist in fifty sit in the middle of the range, species seen
+on every third checklist near 0.95, and the long tail of rare visitors well below the
+line. The slope decides how the common species spread over the top of the range. With
+$s = 3$, every species on more than 15 % of checklists would score 0.95 or more: on
+the eBird benchmark, species that eBird has on 5-10 % of checklists would reach 0.95
+in 16 % of their cell-weeks, against 0.6 % with $s = 2.5$. Decisions at the 0.1 line
+are the same for any slope, since the anchor fixes which rate maps to 0.1. The curve is stored in the release checkpoint (`score_curve`) and applied
+in the exported graph, so every format returns the same scores.
 `model.io.rate_to_score` and `score_to_rate` convert between the two in Python.
 
 ### A separate anchor for non-birds

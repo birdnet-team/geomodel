@@ -47,7 +47,7 @@ def main(argv=None) -> None:
     p.add_argument('--domestic-cap', type=float, default=0.50)
     p.add_argument('--f0', type=float, default=0.003, help='encounter rate that scores --anchor')
     p.add_argument('--anchor', type=float, default=0.1)
-    p.add_argument('--steepness', type=float, default=3.0, help='logit units per factor of ten in rate')
+    p.add_argument('--steepness', type=float, default=2.5, help='logit units per factor of ten in rate')
     p.add_argument('--nonbird-f0', type=float, help='a different anchor rate for non-bird species (default: --f0)')
     args = p.parse_args(argv)
 
