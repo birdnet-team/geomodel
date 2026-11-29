@@ -89,10 +89,10 @@ def test_documented_chain(work):
     z = np.load(f'{d}/train.npz')
     assert list(z['groups']) == ['Aves', 'Other'] and len(z['species']) == len(SPECIES)
 
-    run('train_teacher.py', f'{d}/train.npz', f'{d}/runs', '--tag', 'teacher', '--habitat', '--scale', '0.25',
+    run('train_teacher.py', f'{d}/train.npz', f'{d}/runs', '--tag', 'teacher', '--scale', '0.25',
         '--epochs', '2', '--batch-size', '64', '--device', 'cpu')
     run('distill.py', f'{d}/train.npz', f'{d}/runs/teacher.pt', f'{d}/habitat.parquet', f'{d}/runs', '--tag', 'student',
-        '--scale', '0.25', '--harmonics', '4', '--steps', '60', '--batch-size', '64', '--envelope', '2', '--ocean',
+        '--scale', '0.25', '--harmonics', '4', '--steps', '60', '--batch-size', '64', '--envelope', '2', '--bottleneck', '16', '--film', '8',
         '--ubiquitous', f'{d}/ubiquitous.csv', '--population', f'{d}/population.parquet')
     run('package.py', f'{d}/runs/student.pt', f'{d}/taxonomy.csv', f'{d}/ubiquitous.csv', f'{d}/release', '--name', 'gm')
     teacher = subprocess.run([sys.executable, 'package.py', f'{d}/runs/teacher.pt', f'{d}/taxonomy.csv',

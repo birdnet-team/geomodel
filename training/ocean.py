@@ -2,7 +2,7 @@
 
 The student is fitted on a pool of cells. Without help it interpolates freely
 across the sea, so land species near a coast spill hundreds of kilometers
-offshore. ``distill.py --ocean`` adds open-ocean cells to the pool and sets every
+offshore. ``distill.py`` (unless ``--no-ocean``) adds open-ocean cells to the pool and sets every
 species to zero there except the marine ones: species with repeated records in
 open-ocean training cells.
 

@@ -9,7 +9,7 @@ python -m pipeline.gbif_targets data/gbif_map data/species.csv data/targets_y22 
 python -m pipeline.gbif_targets data/gbif_map data/species.csv data/targets_y23 --effort naturalist --min-year 2023
 python -m pipeline.dataset data/targets_y22 data/species.csv data/ee/habitat_res5.parquet data/train_y22.npz
 python -m pipeline.dataset data/targets_y23 data/species.csv data/ee/habitat_res5.parquet data/test_y23.npz
-python train_teacher.py data/train_y22.npz runs/teacher --tag teacher_y22 --habitat --seed 1 \
+python train_teacher.py data/train_y22.npz runs/teacher --tag teacher_y22 --seed 1 \
     --benchmark data/benchmark/bench_20k --habitat-table data/ee/habitat_res5.parquet
 python -m evaluation.held_out_years data/test_y23.npz data/train_y22.npz \
     --model y22=runs/teacher/teacher_y22.pt --model all=runs/teacher/teacher.pt --min-n 3 --max-n 20

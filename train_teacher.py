@@ -1,6 +1,6 @@
 """Train the teacher: coordinates, week and local habitat -> encounter rate of every species.
 
-    python train_teacher.py data/train.npz runs/teacher --habitat \\
+    python train_teacher.py data/train.npz runs/teacher \\
         --benchmark data/benchmark/bench_20k --habitat-table data/ee/habitat_res5.parquet
 
 The teacher sees the habitat of each cell (climate, land cover, elevation, water;
@@ -49,8 +49,6 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument('data', help='training file from pipeline.dataset')
     p.add_argument('out', help='output directory')
     p.add_argument('--tag', default='teacher', help='name of the run (file names, results line)')
-    p.add_argument('--habitat', action='store_true', help='use habitat features (the teacher recipe)')
-    p.add_argument('--no-coords', action='store_true', help='ablation: habitat and week only')
     # network
     p.add_argument('--scale', type=float, default=1.0, help='model size (1.0: 512-wide, 4 blocks)')
     p.add_argument('--coord-harmonics', type=int, default=8)
@@ -65,19 +63,11 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument('--limit', type=int, default=0, help='use only this many training rows (smoke tests)')
     p.add_argument('--seed', type=int, default=0)
     p.add_argument('--device', default='cuda')
-    # loss (release: plain BCE, c = 15; the rest are ablations, see model/loss.py)
-    p.add_argument('--c', type=float, default=15.0, help='effort at which a row has half weight')
-    p.add_argument('--link', default='logit', choices=['logit', 'cloglog'])
-    p.add_argument('--pos-weight', type=float, default=1.0)
-    p.add_argument('--gamma-pos', type=float, default=0.0)
-    p.add_argument('--gamma-neg', type=float, default=0.0)
-    p.add_argument('--rank-weight', type=float, default=0.0)
+    p.add_argument('--c', type=float, default=15.0, help='effort at which a row has half weight (model/loss.py)')
     # evaluation
     p.add_argument('--benchmark', help='eBird benchmark prefix (pipeline.ebird)')
     p.add_argument('--habitat-table', help='habitat table, for habitat features at benchmark cells')
     p.add_argument('--holdout-km', type=float, default=0.0, help='drop training cells this close to benchmark cells')
-    p.add_argument('--keep-test', action='store_true', help='with --benchmark: still keep the test blocks out')
-    p.add_argument('--test-n', type=float, default=20.0, help='minimum observer-days of a test row')
     p.add_argument('--results', help='append a one-line summary to this JSONL file')
     return p.parse_args(argv)
 
@@ -89,17 +79,14 @@ class Teacher(nn.Module):
         super().__init__()
         self.net = create_model(n_species=n_species, n_env_features=1, model_scale=args.scale,
                                 coord_harmonics=args.coord_harmonics, week_harmonics=args.week_harmonics)
-        self.env = habitat_mlp(n_features, embedding_width(self.net)) if args.habitat else None
+        self.env = habitat_mlp(n_features, embedding_width(self.net))
 
     def forward(self, lat, lng, week, features):
-        h = self.net.encoder(lat, lng, week)
-        if self.env is not None:
-            h = h + self.env(features)
-        return self.net.species_head(h)
+        return self.net.species_head(self.net.encoder(lat, lng, week) + self.env(features))
 
 
 def group_report(model: Teacher, data: TrainingData, rows: np.ndarray, train_rows: np.ndarray,
-                 device: torch.device, zero_coords: bool) -> dict:
+                 device: torch.device) -> dict:
     """Per taxon group on test rows: log loss, top-10 capture, recall of regular species and rank
     correlation, for the model and for each species' average rate over the training rows."""
     from evaluation.benchmark import spearman
@@ -118,7 +105,7 @@ def group_report(model: Teacher, data: TrainingData, rows: np.ndarray, train_row
     with torch.no_grad():
         for i in range(0, len(rows), 1024):
             idx = rows[i:i + 1024]
-            b = data.batch(idx, device, zero_coords)
+            b = data.batch(idx, device)
             pred = torch.sigmoid(model(b['lat'], b['lng'], b['week'], b['features'])).cpu().numpy()
             target = b['target'].cpu().numpy()
             for j, g in enumerate(data.row_group[idx]):
@@ -148,8 +135,6 @@ def group_report(model: Teacher, data: TrainingData, rows: np.ndarray, train_row
 
 def main(argv=None) -> None:
     args = parse_args(argv)
-    if args.benchmark and not args.habitat:
-        raise SystemExit('--benchmark scores habitat teachers; add --habitat (or evaluate the run with evaluation.benchmark)')
     if args.benchmark and not args.habitat_table:
         raise SystemExit('--benchmark needs --habitat-table for the habitat at the benchmark cells')
     os.makedirs(args.out, exist_ok=True)
@@ -167,15 +152,14 @@ def main(argv=None) -> None:
         if args.holdout_km > 0:
             n = data.hold_out_near(bench_cells.lat.to_numpy(), bench_cells.lng.to_numpy(), args.holdout_km)
             print(f'{n} cells within {args.holdout_km:.0f} km of a benchmark cell held out', flush=True)
-        if not args.keep_test:
-            data.merge_test_into_train()
+        data.merge_test_into_train()
 
     train = data.rows(TRAIN, args.min_n)
     if args.limit:
         train = rng.choice(train, args.limit, replace=False)
     val = data.rows(VALIDATION, 5.0)
     val = rng.choice(val, min(len(val), 40_000), replace=False)
-    test = data.rows(TEST, args.test_n)
+    test = data.rows(TEST, 20.0)
     test = rng.choice(test, min(len(test), 20_000), replace=False)
     print(f'{data.n_species} species in {data.groups}; rows: {len(train)} train, {len(val)} validation, '
           f'{len(test)} test; device {device}', flush=True)
@@ -184,11 +168,10 @@ def main(argv=None) -> None:
         print('note: no validation rows (all cells in training blocks); keeping the last epoch', flush=True)
     model = Teacher(data.n_species, data.n_features, args).to(device)
     nn.init.constant_([m for m in model.net.species_head.modules() if isinstance(m, nn.Linear)][-1].bias, -5.0)
-    loss_fn = EncounterLoss(c=args.c, link=args.link, pos_weight=args.pos_weight, gamma_pos=args.gamma_pos,
-                            gamma_neg=args.gamma_neg, rank_weight=args.rank_weight)
+    loss_fn = EncounterLoss(c=args.c)
 
     def step_loss(rows):
-        b = data.batch(rows, device, args.no_coords)
+        b = data.batch(rows, device)
         return loss_fn(model(b['lat'], b['lng'], b['week'], b['features']), b['target'], b['mask'], b['effort'])
 
     steps = args.epochs * math.ceil(len(train) / args.batch_size)
@@ -237,7 +220,7 @@ def main(argv=None) -> None:
         result['benchmark'] = evaluate(load(f'{args.out}/{args.tag}.pt'), args.benchmark, args.habitat_table)
         print(json.dumps(result['benchmark']['geoscore']), flush=True)
     elif len(test):
-        result['test'] = group_report(model, data, test, train, device, args.no_coords)
+        result['test'] = group_report(model, data, test, train, device)
         for key, r in result['test'].items():
             print(f'{key:28s} {r["rows"]:6d} rows  logloss {r["logloss"]:8.2f}  top10 {r["top10"]:.3f}  '
                   f'spearman {r["spearman"]:.3f}')

@@ -2,8 +2,10 @@
 
     python distill.py data/train.npz runs/teacher/teacher.pt data/ee/habitat_res5.parquet runs/student \\
         --population data/ee/population_res5.parquet --ubiquitous data/ubiquitous.csv \\
-        --benchmark data/benchmark/bench_20k --steps 150000 --scale 1.1 --film 64 --bottleneck 288 \\
-        --harmonics 16 --envelope 4
+        --benchmark data/benchmark/bench_20k --int8-check
+
+The defaults are the release recipe (network scale 1.1, FiLM width 64, bottleneck 272,
+16 coordinate harmonics, envelope 4°, ocean rule, 150,000 steps).
 
 Apps only know where and when, so the released model cannot take habitat as an
 input. The teacher can (``train_teacher.py``); the student learns to reproduce the
@@ -23,12 +25,9 @@ Three options change the teacher's targets:
   population density and built-up area (humans 0.30-0.50, domestic animals
   0.25-0.50), whether or not the training data have them. Species listed there
   without data (e.g. the domestic dog) are added as outputs.
-* ``--ocean``: open-ocean cells join the pool, and at sea only marine species
-  (recorded repeatedly in open-ocean training cells) keep their rates, so land
-  species do not spill offshore.
-
-Options kept for ablations: ``--env-aux`` (predict the habitat as an auxiliary
-task), ``--habitat-head``, ``--qat-frac`` (INT8-aware training at the end).
+* the ocean rule (on unless ``--no-ocean``): open-ocean cells join the pool, and at
+  sea only marine species (recorded repeatedly in open-ocean training cells) keep
+  their rates, so land species do not spill offshore.
 
 ``--holdout-km`` leaves records near benchmark cells out of the envelope and the
 marine species, for a strictly spatial test with a teacher trained the same way.
@@ -67,27 +66,21 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument('out', help='output directory')
     p.add_argument('--tag', default='student')
     # network
-    p.add_argument('--scale', type=float, default=1.0)
+    p.add_argument('--scale', type=float, default=1.1, help='model size (1.0: 512-wide, 4 blocks)')
     p.add_argument('--harmonics', type=int, default=16, help='coordinate harmonics')
     p.add_argument('--week-harmonics', type=int, default=8)
-    p.add_argument('--bottleneck', type=int, help='width before the output layer (size budget)')
-    p.add_argument('--film', type=int, help='width of the week (FiLM) generators')
+    p.add_argument('--bottleneck', type=int, default=272, help='width before the output layer (size budget)')
+    p.add_argument('--film', type=int, default=64, help='width of the week (FiLM) generators')
     # optimization
     p.add_argument('--steps', type=int, default=150_000)
     p.add_argument('--batch-size', type=int, default=2048)
     p.add_argument('--lr', type=float, default=1e-3)
     p.add_argument('--seed', type=int, default=0)
-    p.add_argument('--init', help='start from this student checkpoint')
     # targets
-    p.add_argument('--envelope', type=int, default=0, help='range envelope radius in degrees (0 = off)')
+    p.add_argument('--envelope', type=int, default=4, help='range envelope radius in degrees (0 = off)')
     p.add_argument('--ubiquitous', help='CSV: birdnet_id, name, kind (human / domestic)')
     p.add_argument('--population', help='population table (pipeline.earthengine population), for the floors')
-    p.add_argument('--ocean', action='store_true', help='only marine species at sea (training/ocean.py)')
-    p.add_argument('--ocean-res', type=int, default=3, help='H3 resolution of the added open-ocean cells')
-    # ablations
-    p.add_argument('--env-aux', type=float, default=0.0, help='weight of the habitat auxiliary task')
-    p.add_argument('--habitat-head', action='store_true')
-    p.add_argument('--qat-frac', type=float, default=0.0, help='share of steps trained INT8-aware (at the end)')
+    p.add_argument('--no-ocean', dest='ocean', action='store_false', help='no ocean rule (training/ocean.py)')
     # evaluation
     p.add_argument('--benchmark', help='eBird benchmark prefix')
     p.add_argument('--holdout-km', type=float, default=0.0,
@@ -103,23 +96,14 @@ def parse_args(argv=None) -> argparse.Namespace:
 # ---------------------------------------------------------------------------
 
 def fake_quant(v: torch.Tensor, dim: int) -> torch.Tensor:
-    """Symmetric INT8 rounding with one scale per slice along ``dim``; straight-through gradient."""
-    scale = v.detach().abs().amax(dim=dim, keepdim=True).clamp_min(1e-8) / 127.0
-    return v + ((v / scale).round().clamp(-127, 127) * scale - v).detach()
+    """Symmetric INT8 rounding with one scale per slice along ``dim``."""
+    scale = v.abs().amax(dim=dim, keepdim=True).clamp_min(1e-8) / 127.0
+    return (v / scale).round().clamp(-127, 127) * scale
 
 
 def int8_layers(model: nn.Module, min_size: int = 0) -> list[nn.Linear]:
     return [m for n, m in model.named_modules()
             if isinstance(m, nn.Linear) and not n.startswith('env_head') and m.weight.numel() >= min_size]
-
-
-def set_qat(model: nn.Module, on: bool) -> None:
-    """INT8-aware training: weights per output channel and inputs per row rounded to 8 bits."""
-    for m in int8_layers(model):
-        if on:
-            m.forward = (lambda mm: lambda x: F.linear(fake_quant(x, -1), fake_quant(mm.weight, 1), mm.bias))(m)
-        elif 'forward' in m.__dict__:
-            del m.forward
 
 
 @torch.no_grad()
@@ -222,7 +206,7 @@ def main(argv=None) -> None:
     if args.ocean:
         # Open-ocean cells join the pool (no habitat data there); only marine species
         # keep their rates at sea.
-        sea_lat, sea_lng = ocean_cells(args.ocean_res)
+        sea_lat, sea_lng = ocean_cells()
         no_data = np.clip((np.zeros((len(sea_lat), raw.shape[1]), np.float32) - teacher.feature_mean)
                           / teacher.feature_std, -6, 6).astype(np.float32)
         features = np.concatenate([features, no_data])
@@ -263,26 +247,19 @@ def main(argv=None) -> None:
     n_extra = len(species) - data.n_species
 
     student = create_model(
-        n_species=len(species), n_env_features=data.n_features if (args.env_aux or args.habitat_head) else 1,
-        model_scale=args.scale, coord_harmonics=args.harmonics, week_harmonics=args.week_harmonics,
-        habitat_head=args.habitat_head, species_bottleneck=args.bottleneck, film_dim=args.film).to(device)
-    if args.init:
-        student.load_state_dict(torch.load(args.init, map_location='cpu', weights_only=False)['state'])
-    else:  # most species are absent from most places: start the output near rate 0.0025
-        nn.init.constant_([m for m in student.species_head.modules() if isinstance(m, nn.Linear)][-1].bias, -6.0)
+        n_species=len(species), n_env_features=1, model_scale=args.scale, coord_harmonics=args.harmonics,
+        week_harmonics=args.week_harmonics, species_bottleneck=args.bottleneck, film_dim=args.film).to(device)
+    # most species are absent from most places: start the output near rate 0.0025
+    nn.init.constant_([m for m in student.species_head.modules() if isinstance(m, nn.Linear)][-1].bias, -6.0)
     opt = torch.optim.AdamW(student.parameters(), lr=args.lr, weight_decay=1e-5)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=args.lr, total_steps=args.steps,
                                                 pct_start=min(0.3, max(0.05, 2 / args.steps)))
-    n_params = sum(p.numel() for n, p in student.named_parameters() if args.habitat_head or not n.startswith('env_head'))
+    n_params = sum(p.numel() for n, p in student.named_parameters() if not n.startswith('env_head'))
     print(f'pool {n_pool} cells; student {n_params / 1e6:.2f} M parameters (about {n_params / 1e6:.1f} MB as INT8)', flush=True)
 
-    qat_from = int(args.steps * (1 - args.qat_frac)) + 1 if args.qat_frac > 0 else args.steps + 1
     student.train()
     running = 0.0
     for step in range(1, args.steps + 1):
-        if step == qat_from:
-            set_qat(student, True)
-            print(f'step {step}: INT8-aware training on', flush=True)
         i = torch.from_numpy(rng.integers(0, n_pool, args.batch_size)).to(device)
         week = torch.from_numpy(rng.integers(1, 49, args.batch_size).astype(np.float32)).to(device)
         with torch.no_grad():
@@ -295,10 +272,8 @@ def main(argv=None) -> None:
                 target = torch.cat([target, torch.zeros(len(target), n_extra, device=device)], 1)
             for j, base, extra in floors:
                 target[:, j] = torch.maximum(target[:, j], rate_of_score(base + extra * presence[i]))
-        out = student(pool_lat[i], pool_lng[i], week, return_env=bool(args.env_aux))
+        out = student(pool_lat[i], pool_lng[i], week, return_env=False)
         loss = F.binary_cross_entropy_with_logits(out['species_logits'], target, reduction='none').sum(1).mean()
-        if args.env_aux:
-            loss = loss + args.env_aux * F.mse_loss(out['env_pred'], pool_feat[i], reduction='none').sum(1).mean()
         opt.zero_grad(set_to_none=True)
         loss.backward()
         nn.utils.clip_grad_norm_(student.parameters(), 5.0)
@@ -308,7 +283,6 @@ def main(argv=None) -> None:
         if step % 500 == 0:
             print(f'step {step:7d}  loss {running / 500:8.3f}  {(time.time() - start) / 60:5.1f} min', flush=True)
             running = 0.0
-    set_qat(student, False)
 
     path = f'{args.out}/{args.tag}.pt'
     torch.save(dict(state=student.state_dict(), species=species, codes=codes, args=vars(args)), path)

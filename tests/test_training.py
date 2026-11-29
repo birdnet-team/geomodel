@@ -1,7 +1,7 @@
 import numpy as np
 import torch
 
-from distill import envelope_mask, fake_quant, quantize_weights
+from distill import envelope_mask, quantize_weights
 from model.model import create_model
 from training.data import HELD_OUT, TRAIN, TrainingData
 from training.ocean import marine_species, open_ocean
@@ -78,9 +78,6 @@ def test_weight_rounding_matches_int8_grid():
             scale = m.weight.abs().amax(1, keepdim=True).clamp_min(1e-12) / 127
             steps = m.weight / scale
             assert torch.allclose(steps, steps.round(), atol=1e-3)
-    v = torch.randn(4, 8, requires_grad=True)
-    fake_quant(v, 1).sum().backward()
-    assert torch.allclose(v.grad, torch.ones_like(v))  # straight-through
 
 
 def test_small_islands_are_not_open_ocean():
