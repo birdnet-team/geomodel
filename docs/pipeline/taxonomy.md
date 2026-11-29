@@ -30,7 +30,9 @@ A key goes to one species only. Two taxonomy species on the same key usually mea
 that GBIF still lumps a recent split. The species whose own `gbif_id` is the key
 keeps it; the split gets no key. Borrowing the parent's records would give the split
 the parent's whole range, which is worse than leaving it out. Species without a key
-have no training data and are not in the model.
+are matched by name in stage 3 ([Species of a record](gbif.md#species-of-a-record));
+a species with neither a key nor name-matched records has no training data and is
+not in the model.
 
 Lookups go to the public GBIF API (no account needed) and are cached in `--cache`,
 so later runs only ask for new names.
@@ -46,6 +48,7 @@ so later runs only ask for new names.
 | `taxon_group` | taxon group; cartilaginous fish are merged into `Actinopterygii` |
 | `ebird_code` | eBird species code (birds), used by the benchmark |
 | `gbif_key` | accepted GBIF species key, empty if none |
+| `aliases` | former scientific names, `|`-separated, used for name matching in stage 3 |
 | `how` | how the key was found (`gbif_id`, `gbif_id, accepted key`, `name`, `alias`), or why there is none |
 
 ## Humans and domestic animals

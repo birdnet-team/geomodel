@@ -58,15 +58,6 @@ def test_encounter_loss_learns_rates_and_ignores_other_groups():
     assert torch.allclose(torch.sigmoid(z).detach(), true, atol=0.02)
 
 
-def test_encounter_loss_options_run():
-    torch.manual_seed(1)
-    logits, target = torch.randn(8, 5), torch.rand(8, 5) * (torch.rand(8, 5) < 0.4)
-    mask, effort = torch.ones(8, 5), torch.full((8,), 20.0)
-    for options in (dict(link='cloglog'), dict(pos_weight=2.0), dict(gamma_neg=2.0, gamma_pos=1.0),
-                    dict(rank_weight=0.5)):
-        assert torch.isfinite(EncounterLoss(**options)(logits, target, mask, effort))
-
-
 def test_export_wrapper_matches_predictor_with_per_species_anchor():
     from convert import ExportWrapper
 
@@ -83,6 +74,9 @@ def test_export_wrapper_matches_predictor_with_per_species_anchor():
     # a lower anchor raises the score of the same rate
     rate = p.rates(x[:, 0], x[:, 1], x[:, 2])
     assert np.allclose(rate_to_score(rate[:, 3], dict(DEFAULT_CURVE, f0=0.0005)), p.scores(x[:, 0], x[:, 1], x[:, 2])[:, 3], atol=1e-6)
+    # a subset of outputs keeps its own anchor, floor and cap
+    assert np.array_equal(p.scores(x[:, 0], x[:, 1], x[:, 2], columns=[3, 1, 2]),
+                          p.scores(x[:, 0], x[:, 1], x[:, 2])[:, [3, 1, 2]])
 
 
 def test_find_labels_checks_rows_and_ids(tmp_path):
@@ -121,10 +115,3 @@ def test_v3_release_checkpoint_loads_with_its_labels(tmp_path):
     assert np.allclose(p.scores(lat, lng, week), 1 / (1 + np.exp(-logits)), atol=1e-6)
     assert find_labels(str(path), 3, p.species) == str(tmp_path / 'BirdNET+_Geomodel_V3.0.4_Global_14K_Labels.txt')
 
-
-def test_no_coords_teacher_ignores_coordinates():
-    """A model trained with --no-coords saw lat = lng = 0; the Predictor feeds it the same."""
-    model = create_model(n_species=3, n_env_features=1, model_scale=0.25, coord_harmonics=4, week_harmonics=4).eval()
-    p = Predictor('student', model, ['a', 'b', 'c'], extra=dict(args=dict(no_coords=True)))
-    a, b = p.rates([50.8, -33.9], [12.9, 151.2], [22, 22]), p.rates([0.0, 0.0], [0.0, 0.0], [22, 22])
-    assert np.allclose(a, b) and np.allclose(a[0], a[1])

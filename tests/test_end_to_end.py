@@ -89,10 +89,10 @@ def test_documented_chain(work):
     z = np.load(f'{d}/train.npz')
     assert list(z['groups']) == ['Aves', 'Other'] and len(z['species']) == len(SPECIES)
 
-    run('train_teacher.py', f'{d}/train.npz', f'{d}/runs', '--tag', 'teacher', '--habitat', '--scale', '0.25',
+    run('train_teacher.py', f'{d}/train.npz', f'{d}/runs', '--tag', 'teacher', '--scale', '0.25',
         '--epochs', '2', '--batch-size', '64', '--device', 'cpu')
     run('distill.py', f'{d}/train.npz', f'{d}/runs/teacher.pt', f'{d}/habitat.parquet', f'{d}/runs', '--tag', 'student',
-        '--scale', '0.25', '--harmonics', '4', '--steps', '60', '--batch-size', '64', '--envelope', '2', '--ocean',
+        '--scale', '0.25', '--harmonics', '4', '--steps', '60', '--batch-size', '64', '--envelope', '2', '--bottleneck', '16', '--film', '8',
         '--ubiquitous', f'{d}/ubiquitous.csv', '--population', f'{d}/population.parquet')
     run('package.py', f'{d}/runs/student.pt', f'{d}/taxonomy.csv', f'{d}/ubiquitous.csv', f'{d}/release', '--name', 'gm')
     teacher = subprocess.run([sys.executable, 'package.py', f'{d}/runs/teacher.pt', f'{d}/taxonomy.csv',
@@ -169,3 +169,179 @@ def test_modeled_effort_counts_only_days_with_modeled_species(work):
     a = lambda e: eff[e][eff[e].grp == 'Aves'].sort_values(['cell', 'week']).reset_index(drop=True)
     pd.testing.assert_frame_equal(a('naturalist'), a('modeled'))
 
+    # bird source: eBird's checklists only, or eBird where a cell and week has enough of them
+    birds = m[m.class_key == 212]
+    days = ['cell5', 'week', 'year', 'month', 'day', 'observer']
+    assert (birds.dataset_key == EBIRD).any() and (birds.dataset_key != EBIRD).any()
+    n_all = birds.drop_duplicates(days).groupby(['cell5', 'week']).size()
+    n_eb = birds[birds.dataset_key == EBIRD].drop_duplicates(days).groupby(['cell5', 'week']).size()
+    for source, min_eb in (('ebird', 0), ('prefer-ebird', 2)):
+        out = f'{d}/t_{source}'
+        run('-m', 'pipeline.gbif_targets', f'{d}/map2', f'{d}/species.csv', out, '--effort', 'naturalist',
+            '--bird-source', source, '--min-ebird', str(max(min_eb, 1)), '--threads', '1', '--mem', '1GB')
+        e = pd.read_parquet(f'{out}/effort_res5.parquet')
+        got = e[e.grp == 'Aves'].set_index(['cell', 'week']).n.astype(int)
+        got.index = got.index.set_names(['cell5', 'week'])
+        if source == 'ebird':
+            want = n_eb
+        else:  # eBird where it has at least min_eb observer-days, all datasets elsewhere
+            want = pd.Series({k: (n_eb[k] if n_eb.get(k, 0) >= min_eb else v) for k, v in n_all.items()})
+            assert (want != n_all).any() and (n_eb.reindex(n_all.index, fill_value=0) < min_eb).any()
+        assert got.sort_index().to_dict() == want.astype(int).sort_index().to_dict()
+        sp = pd.read_parquet(f'{out}/species_res5.parquet')
+        j = sp.merge(e, on=['cell', 'week', 'grp'], how='left')
+        assert j.n.notna().all() and (j.k <= j.n).all()
+        # non-bird rows do not depend on the bird source
+        o = lambda t: t[t.grp == 'Other'].sort_values(['cell', 'week']).reset_index(drop=True)
+        pd.testing.assert_frame_equal(o(e), o(eff['naturalist']))
+
+
+
+def test_species_matched_by_reported_name(tmp_path):
+    """Lumped GBIF keys are split by place, genus changes follow the reported name, and subspecies
+    raised to species take their records and the binomial records around them, also where only
+    other datasets name the split species or only outside evidence tells the species apart. Bulk uploads under one observer name are left out."""
+    import h3
+
+    rng = np.random.default_rng(1)
+    europe, kenya, sweden, spain = (50.8, 12.9), (-1.3, 36.8), (59.3, 18.1), (40.4, -3.7)
+    new_york, jamaica = (40.7, -74.0), (18.1, -77.3)
+    rows = []
+    def add(obs, where, dataset, key, name, taxon):
+        lat, lng = where[0] + rng.normal(0, 0.2), where[1] + rng.normal(0, 0.2)
+        rows.append([f'o{obs}', '', '1', '2021', str(rng.integers(1, 13)), str(rng.integers(1, 29)), f'{lat:.4f}',
+                     f'{lng:.4f}', '', dataset, 'false', '212', key, name, taxon])
+    for i in range(40):
+        # GBIF lumps moorhen and gallinule under key 401; eBird reports them by name, iNat records carry the key only
+        add(i, europe, EBIRD, '401', 'Gallinula chloropus', '401')
+        add(100 + i, kenya, EBIRD, '401', 'Gallinula galeata Lichtenstein, 1818', '9401')
+        add(200 + i, europe, 'inat', '401', '', '401')
+        add(300 + i, kenya, 'inat', '401', '', '401')
+        # genus change: the stage-2 key 402 has no records; eBird records have no species key, iNat uses the old key 403
+        add(400 + i, europe, EBIRD, '', 'Thinornis dubius', '9499')
+        add(500 + i, europe, 'inat', '403', 'Charadrius dubius', '403')
+        # hooded crow, a former subspecies: GBIF files it under the carrion crow key 404
+        add(600 + i, sweden, 'inat', '404', 'Corvus corone cornix' if i < 10 else 'Corvus corone', '404')
+        add(700 + i, spain, 'inat', '404', 'Corvus corone corone' if i < 10 else 'Corvus corone', '404')
+    for i in range(40):
+        # a split that eBird reports under the lumped name: other datasets use the name of the split species
+        # where it lives, or a subspecies that stays with the lumped name
+        add(800 + i, new_york, EBIRD, '406', 'Setophaga petechia', '406')
+        add(900 + i, jamaica, EBIRD, '406', 'Setophaga petechia', '406')
+        if i < 10:
+            add(1000 + i, new_york, 'inat', '407', 'Setophaga petechia aestiva' if i == 0 else 'Setophaga aestiva', '407')
+            add(1100 + i, jamaica, 'inat', '406', 'Setophaga petechia eoa', '406')
+    oregon, seattle, ohio = (45.5, -122.7), (47.6, -122.3), (40.0, -83.0)
+    for i in range(40):
+        # a split with no trace in the download: recordings outside it say which species lives where
+        for j, place in enumerate((oregon, seattle, ohio)):
+            add(1200 + 100 * j + i, place, EBIRD, '408', 'Cistothorus palustris', '408')
+    poland = (52.2, 21.0)
+    for i in range(40):
+        # a subspecies under another name than the species it became: GBIF's key says which species it is
+        add(1500 + i, poland, 'inat', '410' if i < 10 else '409', 'Anser fabalis rossicus' if i < 10 else 'Anser fabalis',
+            '410' if i < 10 else '409')
+    add(1540, spain, 'inat', '410', 'Anser fabalis serrirostris', '410')  # the record that links the two names
+    for i in range(40):
+        # a subspecies that GBIF files under a species the name cannot mean: its key decides nothing
+        add(1550 + i, kenya, 'inat', '415' if i < 10 else '414', 'Cyornis whitei lekhakuni' if i < 10 else 'Cyornis whitei',
+            '415' if i < 10 else '414')
+    portugal = (38.7, -9.1)
+    for i in range(40):
+        # eBird names the Iberian Chiffchaff itself, so its plain chiffchaffs stay Common Chiffchaffs although
+        # the subspecies records around them are ibericus
+        add(1600 + i, portugal, EBIRD, '411', 'Phylloscopus collybita', '411')
+        if i < 10:
+            add(1700 + i, portugal, EBIRD, '412', 'Phylloscopus ibericus', '412')
+            add(1800 + i, portugal, 'inat', '412', 'Phylloscopus collybita ibericus', '412')
+    for i in range(10):  # a species eBird's dataset leaves out, where eBird has checklists
+        add(1900 + i, europe, 'inat', '413', 'Ara ambiguus', '413')
+    for i in range(30):  # a garden count uploaded under one observer name: 30 places on one date
+        rows.append(['NABU', '', '1', '2021', '1', '8', f'{48 + i * 0.25:.4f}', f'{8 + i * 0.2:.4f}', '', 'nabu', 'false',
+                     '212', '405', 'Fringilla montifringilla', '405'])
+    cols = COLUMNS + ['verbatimScientificName', 'taxonKey']
+    (tmp_path / 'occ.txt').write_text('\t'.join(cols) + '\n' + '\n'.join('\t'.join(r) for r in rows) + '\n')
+    with open(tmp_path / 'occ.txt', 'rb') as f:
+        out = subprocess.run([sys.executable, '-m', 'pipeline.gbif_map', f'{tmp_path}/map', '--workers', '1'],
+                             stdin=f, cwd=ROOT, capture_output=True, text=True, timeout=600)
+    assert out.returncode == 0, out.stderr
+    pd.DataFrame([
+        dict(birdnet_id='BN40001', scientific_name='Gallinula chloropus', taxon_group='Aves', gbif_key='401'),
+        dict(birdnet_id='BN40002', scientific_name='Gallinula galeata', taxon_group='Aves', gbif_key=''),
+        dict(birdnet_id='BN40003', scientific_name='Thinornis dubius', taxon_group='Aves', gbif_key='402',
+             aliases='Charadrius dubius'),
+        dict(birdnet_id='BN40004', scientific_name='Corvus corone', taxon_group='Aves', gbif_key='404'),
+        dict(birdnet_id='BN40005', scientific_name='Corvus cornix', taxon_group='Aves', gbif_key=''),
+        dict(birdnet_id='BN40006', scientific_name='Fringilla montifringilla', taxon_group='Aves', gbif_key='405'),
+        dict(birdnet_id='BN40007', scientific_name='Setophaga petechia', taxon_group='Aves', gbif_key='406'),
+        dict(birdnet_id='BN40008', scientific_name='Setophaga aestiva', taxon_group='Aves', gbif_key='407'),
+        dict(birdnet_id='BN40009', scientific_name='Cistothorus palustris', taxon_group='Aves', gbif_key='408'),
+        dict(birdnet_id='BN40013', scientific_name='Phylloscopus collybita', taxon_group='Aves', gbif_key='411'),
+        dict(birdnet_id='BN40014', scientific_name='Phylloscopus ibericus', taxon_group='Aves', gbif_key='412'),
+        dict(birdnet_id='BN40015', scientific_name='Ara ambiguus', taxon_group='Aves', gbif_key='413'),
+        dict(birdnet_id='BN40011', scientific_name='Anser fabalis', taxon_group='Aves', gbif_key='409'),
+        dict(birdnet_id='BN40016', scientific_name='Cyornis whitei', taxon_group='Aves', gbif_key='414'),
+        dict(birdnet_id='BN40017', scientific_name='Cyornis banyumas', taxon_group='Aves', gbif_key='415'),
+        dict(birdnet_id='BN40012', scientific_name='Anser serrirostris', taxon_group='Aves', gbif_key='410'),
+        dict(birdnet_id='BN40010', scientific_name='Cistothorus paludicola', taxon_group='Aves', gbif_key=''),
+    ]).to_csv(tmp_path / 'species.csv', index=False)
+    # labelled recordings: 8 Western Marsh Wrens in Oregon, 6 Marsh Wrens in Ohio, one without coordinates
+    # archive A labels both species; archive B does not label the split one, so its Marsh Wrens in Oregon say nothing
+    pd.DataFrame(dict(birdnet_id=['BN40010'] * 8 + ['BN40009'] * 7 + ['BN40009'] * 20,
+                      lat=[oregon[0]] * 8 + [ohio[0]] * 6 + [None] + [oregon[0]] * 20,
+                      lon=[oregon[1]] * 8 + [ohio[1]] * 6 + [None] + [oregon[1]] * 20,
+                      source=['A'] * 15 + ['B'] * 20)).to_parquet(tmp_path / 'recordings.parquet')
+    (tmp_path / 'splits.csv').write_text('reported_name,scientific_name\nCistothorus palustris,Cistothorus paludicola\n')
+    run('-m', 'pipeline.name_evidence', f'{tmp_path}/map', f'{tmp_path}/species.csv', f'{tmp_path}/recordings.parquet',
+        f'{tmp_path}/evidence.csv', '--splits', f'{tmp_path}/splits.csv')
+    ev = pd.read_csv(tmp_path / 'evidence.csv')
+    wren = ev[ev.name == 'Cistothorus palustris'].set_index('birdnet_id').n.to_dict()
+    assert wren == {'BN40010': 8, 'BN40009': 6}
+    assert set(ev.name) == {'Cistothorus palustris'}  # only names whose species have recordings
+    run('-m', 'pipeline.gbif_targets', f'{tmp_path}/map', f'{tmp_path}/species.csv', f'{tmp_path}/t',
+        '--effort', 'naturalist', '--name-evidence', f'{tmp_path}/evidence.csv', '--threads', '1', '--mem', '1GB')
+    sp = pd.read_parquet(f'{tmp_path}/t/species_res5.parquet')
+    lat = {c: h3.cell_to_latlng(h3.int_to_str(int(c)))[0] for c in sp.cell.unique()}
+    lng = {c: h3.cell_to_latlng(h3.int_to_str(int(c)))[1] for c in sp.cell.unique()}
+    sp['north'] = sp.cell.map(lat) > 20
+    k = sp.groupby(['birdnet_id', 'north']).k.sum().to_dict()
+    assert k.get(('BN40001', True), 0) == 80 and ('BN40001', False) not in k  # eBird + iNat in Europe, none in Kenya
+    assert k.get(('BN40002', False), 0) == 80 and ('BN40002', True) not in k  # the gallinule gets its records back
+    assert k.get(('BN40003', True), 0) == 80  # by name without a key, and through the old key
+    assert 'BN40006' not in set(sp.birdnet_id)  # bulk upload left out
+    crows = sp[sp.birdnet_id.isin(['BN40004', 'BN40005'])].assign(lat=lambda d: d.cell.map(lat))
+    assert crows[crows.lat > 55].groupby('birdnet_id').k.sum().to_dict() == {'BN40005': 40}  # Sweden: hooded
+    assert crows[crows.lat < 45].groupby('birdnet_id').k.sum().to_dict() == {'BN40004': 40}  # Spain: carrion
+    warblers = sp[sp.birdnet_id.isin(['BN40007', 'BN40008'])].assign(lat=lambda d: d.cell.map(lat))
+    assert warblers[warblers.lat > 30].groupby('birdnet_id').k.sum().to_dict() == {'BN40008': 50}  # New York
+    assert warblers[warblers.lat < 30].groupby('birdnet_id').k.sum().to_dict() == {'BN40007': 50}  # Jamaica
+    wrens = sp[sp.birdnet_id.isin(['BN40009', 'BN40010'])].assign(lng=lambda d: d.cell.map(lng))
+    # Oregon by its evidence, Seattle by the decided region next to it, Ohio stays with the reported name
+    assert wrens[wrens.lng < -100].groupby('birdnet_id').k.sum().to_dict() == {'BN40010': 80}
+    assert wrens[wrens.lng > -100].groupby('birdnet_id').k.sum().to_dict() == {'BN40009': 40}
+    chiffchaffs = sp[sp.birdnet_id.isin(['BN40013', 'BN40014'])]
+    assert chiffchaffs.groupby('birdnet_id').k.sum().to_dict() == {'BN40013': 40, 'BN40014': 20}
+    geese = sp[sp.birdnet_id.isin(['BN40011', 'BN40012'])]
+    assert geese.groupby('birdnet_id').k.sum().to_dict() == {'BN40012': 41}  # tundra, by the key of rossicus
+    flycatchers = sp[sp.birdnet_id.isin(['BN40016', 'BN40017'])]
+    assert flycatchers.groupby('birdnet_id').k.sum().to_dict() == {'BN40016': 40}
+    e = pd.read_parquet(f'{tmp_path}/t/effort_res5.parquet')
+    assert (sp.merge(e, on=['cell', 'week', 'grp']).eval('k <= n')).all()
+    # birds from eBird where it has checklists: other datasets' moorhens go, the species eBird leaves out stays
+    run('-m', 'pipeline.gbif_targets', f'{tmp_path}/map', f'{tmp_path}/species.csv', f'{tmp_path}/p', '--effort', 'naturalist',
+        '--bird-source', 'prefer-ebird', '--min-ebird', '1', '--threads', '1', '--mem', '1GB')
+    pk = pd.read_parquet(f'{tmp_path}/p/species_res5.parquet').groupby('birdnet_id').k.sum()
+    assert pk['BN40015'] == 10 == sp[sp.birdnet_id == 'BN40015'].k.sum() and pk['BN40001'] < 80
+    pe = pd.read_parquet(f'{tmp_path}/p/effort_res5.parquet')
+    assert (pd.read_parquet(f'{tmp_path}/p/species_res5.parquet').merge(pe, on=['cell', 'week', 'grp']).eval('k <= n')).all()
+
+
+def test_parse_reported_name():
+    from pipeline.gbif_map import parse_name
+    assert parse_name('Corvus corone cornix (Linnaeus, 1758)') == ('Corvus corone', 'cornix')
+    assert parse_name('Rhipidura (Sauloprocta) leucophrys') == ('Rhipidura leucophrys', None)
+    assert parse_name('Setophaga petechia [aestiva Group]') == ('Setophaga petechia', 'aestiva')
+    assert parse_name('Parus major subsp. minor') == ('Parus major', 'minor')
+    assert parse_name('Larus argentatus Pontoppidan, 1763') == ('Larus argentatus', None)
+    assert parse_name('Anas platyrhynchos x Anas acuta') == (None, None)
+    assert parse_name('Corvus') == (None, None)

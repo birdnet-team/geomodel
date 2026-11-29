@@ -67,16 +67,16 @@ vector of the embedding width, which is added to the encoder output before the
 species head. [Training](training.md#why-two-models) explains what habitat adds
 and how it reaches the student.
 
-## Optional heads (ablations)
+## Heads from version 3
 
-`model/model.py` keeps two heads from version 3 for comparisons:
+`model/model.py` keeps two heads from version 3 so that its checkpoints load:
 
-- an environment head that predicts the habitat features from the embedding, used
-  as an auxiliary task (`distill.py --env-aux`);
+- an environment head that predicts the habitat features from the embedding (an
+  auxiliary task in version 3);
 - a habitat-species head with a learned gate between a direct and a habitat-based
-  species prediction (`distill.py --habitat-head`).
+  species prediction.
 
-The release model uses neither: habitat reaches the student through the teacher.
+Version 4 uses neither: habitat reaches the student through the teacher.
 
 ## Size
 

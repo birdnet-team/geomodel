@@ -1,10 +1,10 @@
 import numpy as np
 import torch
 
-from distill import envelope_mask, fake_quant, quantize_weights
+from distill import envelope_mask, fill_gaps, quantize_weights
 from model.model import create_model
 from training.data import HELD_OUT, TRAIN, TrainingData
-from training.ocean import marine_species, open_ocean
+from training.ocean import antarctic_cells, marine_species, open_ocean
 
 
 def test_training_data_batch(tiny_training_file):
@@ -78,14 +78,20 @@ def test_weight_rounding_matches_int8_grid():
             scale = m.weight.abs().amax(1, keepdim=True).clamp_min(1e-12) / 127
             steps = m.weight / scale
             assert torch.allclose(steps, steps.round(), atol=1e-3)
-    v = torch.randn(4, 8, requires_grad=True)
-    fake_quant(v, 1).sum().backward()
-    assert torch.allclose(v.grad, torch.ones_like(v))  # straight-through
 
 
 def test_small_islands_are_not_open_ocean():
     # Cape Verde (Santo Antão), Attu, Great Barrier Island: land within a few km of the point
     assert not open_ocean([16.59, 52.39, -36.24], [-24.24, 173.58, 175.51]).any()
+
+
+def test_antarctic_cells_cover_the_ice_and_not_the_sea():
+    lat, lng = antarctic_cells(res=2)
+    assert len(lat) and lat.max() < -60
+    assert lat.min() < -85  # reaches the pole
+    near = lat < -89
+    assert len(np.unique(np.floor(lng[near] / 30))) == 12  # dense on the circles around the pole
+    assert not open_ocean(lat, lng).any()
 
 
 def test_student_with_env_head_loads(tmp_path):
@@ -151,3 +157,15 @@ def test_held_out_years_past_lookup(tiny_training_file):
     assert report['Aves/past']['top10'] == 1.0 and report['Aves/past']['recall_regular'] == 1.0
     assert report['Aves/past']['logloss'] < report['Aves/flat']['logloss']
     assert set(report) >= {'Aves/flat', 'Aves/prevalence', 'Other/past'}
+
+
+def test_fill_gaps_fills_small_enclosed_areas_only():
+    inside = np.zeros((20, 40), bool)
+    inside[2:9, 2:9] = True
+    inside[4:6, 4:6] = False      # small gap inside the range
+    inside[2:18, 15:35] = True
+    inside[4:16, 17:33] = False   # large enclosed area (12 x 16)
+    out = fill_gaps(inside, max_gap=100)
+    assert out[4:6, 4:6].all()
+    assert not out[4:16, 17:33].any()
+    assert not out[0].any()       # outside the range stays out

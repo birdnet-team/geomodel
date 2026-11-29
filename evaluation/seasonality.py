@@ -64,7 +64,7 @@ class Model:
     def scores(self, lat: float, lng: float, columns: np.ndarray, weeks: np.ndarray = WEEKS) -> np.ndarray:
         """[len(columns), len(weeks)] app scores at one place."""
         n = len(weeks)
-        return self.predictor.scores([lat] * n, [lng] * n, weeks)[:, columns].T
+        return self.predictor.scores([lat] * n, [lng] * n, weeks, columns=columns).T
 
 
 def shared_species(models: list[Model]) -> tuple[list[str], list[np.ndarray]]:

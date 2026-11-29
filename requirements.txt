@@ -4,6 +4,7 @@ pandas
 pyarrow
 h3>=4
 torch
+scipy
 
 # Data pipeline (pipeline/)
 duckdb
@@ -14,7 +15,6 @@ earthengine-api      # pipeline.earthengine only
 matplotlib
 cartopy
 Pillow
-scipy
 rasterio             # evaluation.status_trends cache step only
 pyproj               # evaluation.status_trends cache step only
 

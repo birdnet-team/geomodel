@@ -20,7 +20,7 @@ input is the same in V4. The meaning of the outputs and their labels change.
 
 | | V3 | V4 |
 |---|---|---|
-| species | 14,082 | 16,960 |
+| species | 14,082 | 17,612 |
 | label ids | eBird codes for birds, iNaturalist ids for others | BirdNET ids (`BN…`) for all |
 | label file | `id <TAB> scientific name <TAB> common name` | same layout, BirdNET ids |
 | output | "was the species recorded here", from union labels | score from the encounter rate |
@@ -42,9 +42,10 @@ including a single old vagrant record. A V4 score follows how often the species 
 encountered ([Scores](scores.md)): common species near 1, regular ones in the
 middle, rare visitors near 0. Lists filtered at the same line are therefore shorter
 where many people record. On the eBird benchmark, at 0.1, the V4.0 candidate passes
-205-227 bird species per cell and week in well-observed cells against 295-304 for
-V3.0.4, and 210 against 239 in thinly observed ones, while keeping 96-97 % of the
-regular species. Rare visitors in well-observed cells pass about half as often.
+212-231 bird species per cell and week in well-observed cells against 295-304 for
+V3.0.4, and 211 against 239 in thinly observed ones, while keeping 98 % of the
+regular species (V3.0.4: 97-99 %). Rare visitors in well-observed cells pass in
+48-69 % of the cell-weeks where eBird has them, against 81-90 % for V3.0.4.
 (Numbers for the V4.0 candidate; they will be updated for the final release.)
 
 ### Threshold

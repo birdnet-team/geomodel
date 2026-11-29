@@ -20,15 +20,19 @@ block. Each kept record becomes one row:
 | `cell6` | uint64 | H3 cell at resolution 6 |
 | `year`, `month`, `day` | int16, int8, int8 | date (`year` 0 = unknown) |
 | `week` | int8 | model week 1-48 |
-| `species_key` | int32 | GBIF species key |
+| `species_key` | int32 | GBIF species key (null if GBIF matched the name above species rank) |
+| `taxon_key` | int32 | GBIF taxon key of the matched name (0 = unknown) |
+| `name` | string | reported scientific name (`verbatimScientificName`), genus and epithet, subgenus dropped; none for hybrids |
+| `subsp` | string | subspecies epithet of the reported name, if any |
 | `class_key` | int32 | GBIF class key (212 = birds) |
 | `dataset_key` | string | GBIF dataset key |
 | `observer` | uint32 | hash of `recordedByID`, else `recordedBy` (0 = unknown) |
 | `unc_m` | uint32 | coordinate uncertainty in meters (0 = unknown) |
 | `n_ind` | int32 | individual count (0 = unknown) |
 
-Records without coordinates, species, month or day are dropped, as are records GBIF
-flags with geospatial issues. Per block, `_stats/part_*.json` counts what came in and
+Records without coordinates, month or day are dropped, as are records with neither a
+species key nor a two-word reported name, and records GBIF flags with geospatial
+issues. `taxon_key` and `name` are read when the download has those columns. Per block, `_stats/part_*.json` counts what came in and
 what was kept. Block boundaries depend only on the block size, so a run that stops
 resumes at the next missing block.
 
@@ -40,14 +44,75 @@ multi-terabyte archive.
 ## Stage 3: encounter rates
 
 ```bash
-python -m pipeline.gbif_targets data/gbif_map data/species.csv data/targets --effort naturalist
+python -m pipeline.gbif_targets data/gbif_map data/species.csv data/targets \
+    --name-evidence data/name_evidence.csv
 ```
+
+### Species of a record
+
+GBIF's backbone and the BirdNET taxonomy disagree for recent splits and genus
+changes. GBIF may lump two species the model keeps apart, or file a species under
+its former genus, so a species key can stand for the wrong species or none. When
+stage 1 kept the reported name, stage 3 assigns each record
+
+1. by its reported name, if that is the scientific name or an alias of exactly one
+   model species. A subspecies that is now a species is matched by genus and
+   subspecies epithet: "Corvus corone cornix" is a Hooded Crow (*Corvus cornix*).
+   A binomial without subspecies that has such a split species goes by a vote in the
+   H3 resolution-2 region. Three kinds of record vote: records of the binomial with
+   a subspecies that is a model species, records under the name of a species split
+   from it, and records of the binomial with any other subspecies, which count for
+   the species of their GBIF key ("Anser fabalis rossicus" has the key of the Tundra
+   Bean Goose, *Anser serrirostris*) or else for the binomial's own species. The binomial goes to the species with the majority
+   if there are at least 5 votes. eBird's checklists report the American Yellow
+   Warbler as "Setophaga petechia"; where other datasets report "Setophaga aestiva",
+   these records are American Yellow Warblers, and where they report Caribbean
+   subspecies of *petechia*, Mangrove Warblers. The vote does not apply to a dataset
+   that has records under the name of the species that won: eBird reports the
+   Iberian Chiffchaff as "Phylloscopus ibericus", so its "Phylloscopus collybita"
+   is the Common Chiffchaff everywhere;
+2. otherwise by its species key, to the model species that the name-matched records
+   with that key belong to, in the same H3 resolution-2 region if there are any there
+   and overall if not. A lumped key is split by place this way: moorhens in Europe,
+   gallinules in the Americas;
+3. otherwise by its species key through the stage-2 table.
+
+#### Evidence for split names
+
+eBird's checklists make up most bird records and carry no subspecies. For a split
+that the other datasets do not show, nothing in the download says which species a
+reported name means in a region: the Western Marsh Wren is reported as "Cistothorus
+palustris" throughout. `--name-evidence` adds votes from outside the download: a CSV
+`name, region, birdnet_id, n` with the number of records of a model species in an
+H3 resolution-2 region, counted for the reported name that covers it.
+`data/name_evidence.csv` holds these counts for 330 reported names. It is made from
+the coordinates of sound recordings that are labelled in the model's taxonomy:
+
+```bash
+python -m pipeline.name_evidence data/gbif_map data/species.csv recordings.parquet data/name_evidence.csv \
+    --splits data/name_splits.csv
+```
+
+The names and the species each can mean come from the subspecies records in the
+stage-1 output and from `data/name_splits.csv` (`reported_name, scientific_name`),
+which lists splits that no subspecies record shows. A region without enough votes
+takes the species that the decided regions within two rings of it voted for, if one
+has the majority.
+
+Stage 3 writes the votes and the decisions next to the targets for review:
+`name_votes.parquet` (`name, region, birdnet_id, kind, votes`, with `kind` one of
+`subspecies`, `split name`, `other subspecies`, `evidence`) and `name_regions.parquet`
+(`name, region, birdnet_id, how`, with `how` either `vote` or `neighbours`). Regions
+are H3 resolution-2 indexes.
 
 ### Observer-days
 
 The unit of evidence is the observer-day: one observer, one date, one resolution-5
 cell. Twenty records of a species by one person on one day count once. Records
-without an observer count as one observer-day per dataset, date and cell. For each
+without an observer count as one observer-day per dataset, date and cell. An
+observer with records in 20 or more cells on one date is a bulk upload under one
+name, such as a national garden bird count, not a person. Those records are left
+out: as one observer-day per cell they would merge many gardens into one list. For each
 species, cell and week:
 
 - `k`: observer-days on which the species was recorded
@@ -63,7 +128,20 @@ Most bird records come from complete checklists (eBird), on which any species se
 or heard would have been reported, so a bird missing from many observer-days in a
 cell is rare there. This makes the bird rate close to eBird's checklist frequency.
 
-**Other species** use, with `--effort naturalist`, all observer-days with any record
+Records from platforms for single observations do not work that way: people tend to
+report notable birds (a sparrowhawk, a flock of bramblings) and leave out common
+ones, so an observer-day with only a sparrowhawk makes it look common. By default
+(`--bird-source prefer-ebird`) birds, species and effort alike, are counted from
+eBird's checklists in every cell and week with at least five eBird observer-days
+(`--min-ebird`), and from all datasets elsewhere, so places with few checklists keep
+their data. Species that eBird's dataset never reports (it leaves out sensitive
+species) keep their records from the other datasets everywhere. Against counting
+birds from all datasets (`--bird-source all`), this lowers wrongly rejected
+detections in the [filter study](../evaluation/filter_study.md) from 1.0 to 0.8 %
+and regular species hidden below 0.1 from 0.90 to 0.80 %. `--bird-source ebird`
+uses eBird's checklists only.
+
+**Other species** use, with `--effort naturalist` (the default), all observer-days with any record
 of any taxon outside eBird's bird-only checklists. A frog's rate is then the share
 of naturalist activity in the cell that included the frog. This puts mammals,
 insects, frogs and fish on one scale, and a cell with plenty of naturalists but no

@@ -82,11 +82,9 @@ class TrainingData:
             out[i, self.col[lo:hi]] = self.val[lo:hi]
         return out
 
-    def batch(self, rows: np.ndarray, device: torch.device, zero_coords: bool = False) -> dict[str, torch.Tensor]:
+    def batch(self, rows: np.ndarray, device: torch.device) -> dict[str, torch.Tensor]:
         cells = self.row_cell[rows]
         lat, lng = self.cell_lat[cells], self.cell_lng[cells]
-        if zero_coords:
-            lat, lng = np.zeros_like(lat), np.zeros_like(lng)
         group = torch.from_numpy(self.row_group[rows]).to(device)
         species_group = torch.from_numpy(self.species_group).to(device)
         return dict(

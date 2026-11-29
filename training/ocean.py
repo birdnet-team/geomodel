@@ -2,20 +2,29 @@
 
 The student is fitted on a pool of cells. Without help it interpolates freely
 across the sea, so land species near a coast spill hundreds of kilometers
-offshore. ``distill.py --ocean`` adds open-ocean cells to the pool and sets every
+offshore. ``distill.py`` (unless ``--no-ocean``) adds open-ocean cells to the pool and sets every
 species to zero there except the marine ones: species with repeated records in
 open-ocean training cells.
 
 Land is the 1 km mask of ``global_land_mask``. A point is open ocean when the mask
 has no land within ``buffer_km`` (tested on a filled disc of points), and a cell with
 habitat data always counts as land, so small islands and coasts keep their species.
+
+Antarctica is treated like the sea. The habitat layers end south of 57°S, so the
+pool has no Antarctic land and the student would extend its fit there freely (a
+swift at the South Pole). ``antarctic_cells`` adds the land south of 60°S to the
+pool, and there too only marine species keep their rates: the birds and seals of
+Antarctica all feed at sea, and the envelope removes them far from their records.
 """
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 EARTH_RADIUS_KM = 6371.0
+ANTARCTIC = -60.0  # latitude south of which land counts as sea
 
 
 def _ring(lat: np.ndarray, lng: np.ndarray, radius_km: float, bearings: int) -> tuple[np.ndarray, np.ndarray]:
@@ -55,6 +64,28 @@ def ocean_cells(res: int = 3, buffer_km: float = 25.0) -> tuple[np.ndarray, np.n
     cells = [c for base in h3.get_res0_cells() for c in h3.cell_to_children(base, res)]
     centers = np.array([h3.cell_to_latlng(c) for c in cells])
     keep = open_ocean(centers[:, 0], centers[:, 1], buffer_km)
+    return centers[keep, 0].astype(np.float32), centers[keep, 1].astype(np.float32)
+
+
+def antarctic_cells(res: int = 4, south: float = ANTARCTIC, buffer_km: float = 25.0,
+                    pole_res: int = 6, pole_lat: float = -88.5) -> tuple[np.ndarray, np.ndarray]:
+    """Centers of H3 cells at ``res`` south of ``south`` that are not open ocean (resolution 4: ~1,800 km² each).
+
+    Within ``pole_lat`` of the pole the cells are finer (``pole_res``, ~36 km² at 6). Longitude
+    changes fast there, and with the coarse cells alone the few points on each circle around
+    the pole leave the coordinate encoding free in between (Black-legged Kittiwake 0.84 at
+    89.5°S in one test).
+    """
+    import h3
+
+    cells = [c for base in h3.get_res0_cells() for c in h3.cell_to_children(base, res)]
+    centers = np.array([h3.cell_to_latlng(c) for c in cells])
+    centers = centers[(centers[:, 0] < south) & (centers[:, 0] >= pole_lat)]
+    spacing_km = math.sqrt(2 * h3.average_hexagon_area(pole_res, unit='km^2') / math.sqrt(3))  # between centers
+    k = int(math.ceil(1.2 * (90 + pole_lat) * 111.2 / spacing_km))
+    pole = np.array([h3.cell_to_latlng(c) for c in h3.grid_disk(h3.latlng_to_cell(-90.0, 0.0, pole_res), k)])
+    centers = np.concatenate([centers, pole[pole[:, 0] < pole_lat]])
+    keep = ~open_ocean(centers[:, 0], centers[:, 1], buffer_km)
     return centers[keep, 0].astype(np.float32), centers[keep, 1].astype(np.float32)
 
 

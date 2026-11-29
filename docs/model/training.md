@@ -5,22 +5,23 @@ coordinates, week and habitat. A student, the released model, learns the teacher
 predictions from coordinates and week alone.
 
 ```bash
-python train_teacher.py data/train.npz runs/teacher --tag teacher --habitat --seed 1 \
+python train_teacher.py data/train.npz runs/teacher --tag teacher --seed 1 \
     --benchmark data/benchmark/bench_20k --habitat-table data/ee/habitat_res5.parquet
 
 python distill.py data/train.npz runs/teacher/teacher.pt data/ee/habitat_res5.parquet runs/student \
     --tag student --population data/ee/population_res5.parquet --ubiquitous data/ubiquitous.csv \
-    --scale 1.1 --film 64 --bottleneck 288 --harmonics 16 --envelope 4 --ocean --steps 150000 \
     --benchmark data/benchmark/bench_20k --int8-check
 
 python package.py runs/student/student.pt taxonomy.csv data/ubiquitous.csv release \
     --name BirdNET+_Geomodel_V4.0_Global_17K --nonbird-f0 0.001
 ```
 
-The release model uses a training file built with naturalist effort
-(`pipeline.gbif_targets --effort naturalist`, [GBIF records](../pipeline/gbif.md#effort)),
-the ocean rule (`--ocean`) and the separate non-bird anchor (`--nonbird-f0 0.001`,
-[Scores](scores.md#a-separate-anchor-for-non-birds)).
+The defaults of both training scripts are the release recipe: teacher c = 15 and six
+epochs; student network scale 1.1, FiLM width 64, bottleneck 272, 16 coordinate
+harmonics, range envelope 4° and the ocean rule, 150,000 steps. The release model
+uses a training file built with naturalist effort (`pipeline.gbif_targets --effort
+naturalist`, [GBIF records](../pipeline/gbif.md#effort)) and the separate non-bird
+anchor (`--nonbird-f0 0.001`, [Scores](scores.md#a-separate-anchor-for-non-birds)).
 
 On one RTX 4090 the teacher takes about 25 minutes and the student about 35; the
 benchmark evaluation at the end of each adds about ten minutes on the CPU. The
@@ -73,8 +74,12 @@ change with c.
 ### Optimization
 
 AdamW (learning rate 1e-3, weight decay 1e-4), one-cycle schedule, batches of 1,024
-rows, gradient clipping at 5, six epochs. The epoch with the lowest validation loss
-is kept; training stops two epochs after the last improvement. The output bias
+rows, gradient clipping at 5, six epochs. The model after the last epoch is kept.
+Validation loss is lowest around the peak learning rate (epoch 1-2), but a teacher kept
+there spreads species into well-surveyed cells without records, and its student shows
+them: on the benchmark, a student of the last epoch has 8,262 instead of 15,843 entries
+scored >= 0.5 in cells where eBird has no record all year, at about the same rate of
+hidden regular species (0.66 % instead of 0.62 %). The output bias
 starts at -5 (rate 0.007), since most species are absent from most rows.
 
 ### Evaluation
@@ -107,17 +112,25 @@ degrees (1° bins: about 440 km north-south, less east-west away from the equato
 about 220 km at 60° N) from any of its records. Habitat matching alone
 would put a species on every continent with a similar climate: a European forest
 bird in the forests of Japan. The envelope keeps the teacher's habitat knowledge
-local.
+local. Gaps of up to 100 bins enclosed by a species' envelope are filled, so that
+places without observers inside a range (the Sahara interior, the Changtang plateau
+in Tibet, the central Congo basin) are left to the teacher instead of being cut out.
+Larger enclosed areas, such as a continent's interior ringed by the records of a
+coastal bird, stay outside.
 
 **Humans and domestic animals** (`--ubiquitous`, `--population`). Their targets get a
 floor that grows with population density and built-up area, from 0.30 (humans) or
 0.25 (domestic animals) on empty land to 0.50 in towns ([Scores](scores.md)).
 
-**Ocean** (`--ocean`). Open-ocean cells (H3 resolution 3, more than 25 km from any
+**Ocean** (on by default, `--no-ocean` turns it off). Open-ocean cells (H3 resolution 3, more than 25 km from any
 land) join the pool, and at sea every species except the marine ones is set to
 zero. Marine species are those recorded in at least five open-ocean training rows.
 Without this, the student interpolates freely over water and land species near a
-coast spill hundreds of kilometers offshore.
+coast spill hundreds of kilometers offshore. The land south of 60°S (H3 resolution 4,
+resolution 6 within 1.5° of the pole, where longitude changes fast) is handled the same way: the habitat layers end at 57°S, the birds and seals of
+Antarctica are marine species, and without these cells the student carried African
+species down the same meridians onto the ice (Common Swift 0.89 at 85°S, Barn Swallow
+0.59 at the South Pole).
 
 ### Optimization
 
@@ -132,25 +145,16 @@ output channel, arithmetic in float32 ([Export](export.md)). This can be emulate
 exactly in PyTorch by rounding the weights, and `--int8-check` scores the student
 that way next to the float32 result. The difference in GeoScore is a few tenths.
 
-## Ablation switches
-
-Options the release model does not use are kept for comparisons:
+## Switches for comparisons
 
 | script | option | what it does |
 |---|---|---|
-| `train_teacher.py` | `--link cloglog` | rate = 1 - exp(-exp(z)), the link of a Poisson abundance model |
-| | `--pos-weight` | scales the loss of entries with a positive rate |
-| | `--gamma-pos`, `--gamma-neg` | focal down-weighting of easy entries (asymmetric loss) |
-| | `--rank-weight` | adds a list-wise term that rewards putting common species on top |
-| | `--c` | effort at which a row has half weight (release: 40; see [Data and loss](#data-and-loss)) |
-| | `--no-coords` | habitat and week only |
-| | without `--habitat` | coordinates and week only (evaluated directly; `package.py` takes students) |
+| `train_teacher.py` | `--c` | effort at which a row has half weight (release: 15; see [Data and loss](#data-and-loss)) |
+| | `--patience N` | keep the epoch with the lowest validation loss, stop N epochs after it |
 | | `--week-harmonics`, `--coord-harmonics`, `--scale` | network shape |
 | `distill.py` | `--envelope 0` | no range envelope |
-| | without `--ocean` | no ocean rule |
-| | `--env-aux` | predict the habitat as an auxiliary task |
-| | `--habitat-head` | habitat-species head with a learned gate |
-| | `--qat-frac` | INT8-aware training (weights and inputs) at the end |
+| | `--no-ocean` | no ocean rule |
+| | `--scale`, `--film`, `--bottleneck`, `--harmonics` | network shape and size |
 | `pipeline.gbif_targets` | `--effort group` | non-bird effort from the species' own group |
 | | `--effort modeled` | non-bird effort from observer-days with a modeled species |
 | | `--half-life` | recency weighting (large value = none) |
