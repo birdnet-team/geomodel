@@ -12,10 +12,10 @@ the species (``species_vocab``) and three things every export applies:
 * ``score_curve``: the student predicts encounter rates; the curve turns them into
   scores (``model.io``), by default 0.3 % of checklists -> 0.1.
 * ``score_floor``: the exported model only sees where and when, so the
-  population-dependent floors used in training become their constant base:
-  humans >= 0.30, domestic animals >= 0.25, everywhere.
-* ``score_cap``: domestic animals <= 0.5, so they pass everywhere without topping
-  the list.
+  population-dependent floors used in training become their value on empty land
+  (``floor`` in the ubiquitous file: humans 0.30, domestic animals 0.22-0.26).
+* ``score_cap``: domestic animals stay at or below their ``top`` (0.44-0.50), so they
+  pass everywhere without topping the list.
 
 It also stores the eBird code and taxon group of every output (``codes``,
 ``taxon_groups``), so the evaluation scripts need no taxonomy file for a release.
@@ -26,25 +26,22 @@ Every output must be a taxonomy species; the script stops if one is missing.
 from __future__ import annotations
 
 import argparse
-import csv
 import pathlib
 
 import torch
 
 from model.io import DEFAULT_CURVE, env_outputs
 from pipeline.taxonomy import load_taxonomy
+from training.ubiquitous import load_ubiquitous
 
 
 def main(argv=None) -> None:
     p = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     p.add_argument('student', help='student checkpoint (distill.py)')
     p.add_argument('taxonomy', help='BirdNET taxonomy (CSV or JSON export)')
-    p.add_argument('ubiquitous', help='CSV: birdnet_id, name, kind (human / domestic)')
+    p.add_argument('ubiquitous', help='CSV: birdnet_id, name, kind (human / domestic) and score profile')
     p.add_argument('out', help='output directory')
     p.add_argument('--name', default='geomodel', help='file name stem of the release')
-    p.add_argument('--human-floor', type=float, default=0.30)
-    p.add_argument('--domestic-floor', type=float, default=0.25)
-    p.add_argument('--domestic-cap', type=float, default=0.50)
     p.add_argument('--f0', type=float, default=0.003, help='encounter rate that scores --anchor')
     p.add_argument('--anchor', type=float, default=0.1)
     p.add_argument('--steepness', type=float, default=2.5, help='logit units per factor of ten in rate')
@@ -62,16 +59,15 @@ def main(argv=None) -> None:
     if len(set(species)) != len(species):
         raise SystemExit('an output appears twice')
 
-    with open(args.ubiquitous, encoding='utf-8') as f:
-        kind = {r['birdnet_id']: r['kind'] for r in csv.DictReader(f)}
+    profiles = {r['birdnet_id']: r for r in load_ubiquitous(args.ubiquitous)}
+    kind = {b: r['kind'] for b, r in profiles.items()}
     floor = torch.zeros(len(species))
     cap = torch.ones(len(species))
     for i, s in enumerate(species):
-        if kind.get(s) == 'human':
-            floor[i] = args.human_floor
-        elif kind.get(s) == 'domestic':
-            floor[i] = args.domestic_floor
-            cap[i] = args.domestic_cap
+        if s in profiles:
+            floor[i] = profiles[s]['floor']
+            if kind[s] == 'domestic':
+                cap[i] = profiles[s]['top']
 
     curve = dict(f0=args.f0, steepness=args.steepness, anchor=args.anchor)
     if curve != DEFAULT_CURVE:

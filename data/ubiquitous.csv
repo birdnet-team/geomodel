@@ -1,12 +1,12 @@
-birdnet_id,name,kind
-BN22686,Human,human
-BN21006,Domestic Dog,domestic
-BN22287,Domestic Cat,domestic
-BN20810,Domestic Cattle,domestic
-BN24611,Domestic Sheep,domestic
-BN21023,Domestic Goat,domestic
-BN22100,Domestic Horse,domestic
-BN25711,Brown Rat,domestic
-BN25712,Black Rat,domestic
-BN20436,Western Honey Bee,domestic
-BN04063,Red Junglefowl,domestic
+birdnet_id,name,kind,floor,top,full_at,city_loss
+BN22686,Human,human,0.30,0.50,100,0
+BN21006,Domestic Dog,domestic,0.26,0.50,100,0
+BN22287,Domestic Cat,domestic,0.255,0.49,150,0
+BN04063,Red Junglefowl,domestic,0.25,0.48,50,0.04
+BN20436,Western Honey Bee,domestic,0.245,0.47,80,0.04
+BN20810,Domestic Cattle,domestic,0.24,0.46,30,0.10
+BN25711,Brown Rat,domestic,0.22,0.45,500,0
+BN21023,Domestic Goat,domestic,0.235,0.44,40,0.08
+BN22100,Domestic Horse,domestic,0.23,0.43,50,0.08
+BN24611,Domestic Sheep,domestic,0.23,0.42,30,0.10
+BN25712,Black Rat,domestic,0.215,0.41,500,0

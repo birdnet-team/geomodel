@@ -5,6 +5,7 @@ from distill import envelope_mask, fill_gaps, quantize_weights
 from model.model import create_model
 from training.data import HELD_OUT, TRAIN, TrainingData
 from training.ocean import antarctic_cells, marine_species, open_ocean
+from training.ubiquitous import load_ubiquitous, profile_scores
 
 
 def test_training_data_batch(tiny_training_file):
@@ -169,3 +170,18 @@ def test_fill_gaps_fills_small_enclosed_areas_only():
     assert out[4:6, 4:6].all()
     assert not out[4:16, 17:33].any()
     assert not out[0].any()       # outside the range stays out
+
+
+def test_ubiquitous_profiles():
+    rows = load_ubiquitous('data/ubiquitous.csv')
+    names = [r['name'] for r in rows]
+    pop = np.array([0, 30, 300, 10000.])
+    s = profile_scores(rows, pop, np.zeros(4))
+    assert np.allclose(s[0], [r['floor'] for r in rows])  # empty land: the release floor
+    assert (s <= np.array([r['top'] for r in rows]) + 1e-6).all()  # never above the cap
+    dom = [i for i, r in enumerate(rows) if r['kind'] == 'domestic']
+    assert len(np.unique(np.round(s[2, dom], 3))) == len(dom)  # a town: every domestic species at its own level
+    assert s[2, names.index('Human')] == np.float32(0.5)
+    cattle = names.index('Domestic Cattle')
+    assert s[3, cattle] < s[1, cattle]  # livestock thins out in dense cities
+    assert profile_scores(rows, np.zeros(1), np.array([0.2]))[0, names.index('Domestic Dog')] == np.float32(0.5)

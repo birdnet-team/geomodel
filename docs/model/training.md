@@ -119,8 +119,9 @@ Larger enclosed areas, such as a continent's interior ringed by the records of a
 coastal bird, stay outside.
 
 **Humans and domestic animals** (`--ubiquitous`, `--population`). Their targets get a
-floor that grows with population density and built-up area, from 0.30 (humans) or
-0.25 (domestic animals) on empty land to 0.50 in towns ([Scores](scores.md)).
+floor that grows with population density and built-up area, on a profile per species:
+humans from 0.30 on empty land to 0.50 in towns, domestic animals from 0.22-0.26 to
+0.41-0.50 ([Scores](scores.md#humans-and-domestic-animals)).
 
 **Ocean** (on by default, `--no-ocean` turns it off). Open-ocean cells (H3 resolution 3, more than 25 km from any
 land) join the pool, and at sea every species except the marine ones is set to

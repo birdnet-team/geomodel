@@ -67,19 +67,33 @@ sounds.
 The apps use the human class to recognize speech: if someone holds a phone, there is
 a human. Domestic animals can turn up wherever people live. Neither follows from
 observation records. Both are listed in `data/ubiquitous.csv` and handled with
-floors and caps:
+floors and caps. Each species has its own profile over population density (columns of the file):
 
-| | during training (student targets) | in the release |
-|---|---|---|
-| human | at least 0.30, up to 0.50 where many people live | floor 0.30 |
-| domestic animals | at least 0.25, up to 0.50 where many people live | floor 0.25, cap 0.50 |
+| column | meaning |
+|---|---|
+| `floor` | score on empty land |
+| `top` | score where the species reaches its full level |
+| `full_at` | people per km² at which `top` is reached (log scale); 20 % built-up area counts as full |
+| `city_loss` | score lost from 1,000 to 10,000 people per km² |
 
-"Many people" means about 100 inhabitants per km² or 20 % built-up area
+| | floor | top | full at | city loss |
+|---|---|---|---|---|
+| human | 0.30 | 0.50 | 100 | 0 |
+| dog, cat | 0.255-0.26 | 0.49-0.50 | 100-150 | 0 |
+| chicken (Red Junglefowl), honey bee | 0.245-0.25 | 0.47-0.48 | 50-80 | 0.04 |
+| cattle, goat, horse, sheep | 0.23-0.24 | 0.42-0.46 | 30-50 | 0.08-0.10 |
+| Brown Rat, Black Rat | 0.215-0.22 | 0.41-0.45 | 500 | 0 |
+
+Livestock reaches its level in farmland and thins out in dense cities; rats need towns.
+The levels differ by about 0.01 between species, so in a town they sit at
+separate values, not at one shared cap.
+
+During training, the student's targets are raised to the profile
 ([population](../pipeline/earthengine.md#population)). The exported model only sees
-coordinates and week, so the release keeps the constant part of the floor. The
-student learns the population-dependent part. Domestic animals are capped at 0.5 so
-that they pass everywhere without topping a list. Species in the file without
-any records (the domestic dog) are added as outputs.
+coordinates and week, so the release keeps `floor` as a constant floor and the
+student learns the population-dependent part. Domestic animals are capped at their
+`top`, so that they pass everywhere without topping a list. Species in the file
+without any records (the domestic dog) are added as outputs.
 
 ## Choosing a threshold
 
