@@ -74,6 +74,9 @@ def test_export_wrapper_matches_predictor_with_per_species_anchor():
     # a lower anchor raises the score of the same rate
     rate = p.rates(x[:, 0], x[:, 1], x[:, 2])
     assert np.allclose(rate_to_score(rate[:, 3], dict(DEFAULT_CURVE, f0=0.0005)), p.scores(x[:, 0], x[:, 1], x[:, 2])[:, 3], atol=1e-6)
+    # a subset of outputs keeps its own anchor, floor and cap
+    assert np.array_equal(p.scores(x[:, 0], x[:, 1], x[:, 2], columns=[3, 1, 2]),
+                          p.scores(x[:, 0], x[:, 1], x[:, 2])[:, [3, 1, 2]])
 
 
 def test_find_labels_checks_rows_and_ids(tmp_path):

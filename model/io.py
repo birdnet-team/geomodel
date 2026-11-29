@@ -152,17 +152,23 @@ class Predictor:
             raise ValueError('this model predicts scores, not encounter rates')
         return _sigmoid(self.logits(lat, lng, week, features))
 
-    def scores(self, lat, lng, week, features=None) -> np.ndarray:
-        """App scores: the curve applied to rates, then floors and caps (release checkpoints)."""
+    def scores(self, lat, lng, week, features=None, columns: Sequence[int] | None = None) -> np.ndarray:
+        """App scores: the curve applied to rates, then floors and caps (release checkpoints).
+
+        ``columns`` limits the result to those outputs, in that order.
+        """
         z = self.logits(lat, lng, week, features)
+        pick = slice(None) if columns is None else np.asarray(columns)
+        z = z[:, pick]
         if self.predicts_rates:
             gain, offset = curve_terms(self.curve or DEFAULT_CURVE)
+            offset = offset if np.ndim(offset) == 0 else offset[pick]
             z = offset - gain * np.logaddexp(0.0, -z)  # ln(sigmoid(z)) = -softplus(-z)
         score = _sigmoid(z)
         if self.floor is not None:
-            score = np.maximum(score, self.floor)
+            score = np.maximum(score, self.floor[pick])
         if self.cap is not None:
-            score = np.minimum(score, self.cap)
+            score = np.minimum(score, self.cap[pick])
         return score
 
 

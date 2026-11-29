@@ -11,7 +11,7 @@
   <a href="https://pytorch.org/"><img src="https://img.shields.io/badge/PyTorch-2.0+-ee4c2c.svg" alt="PyTorch"></a>
   <a href="https://birdnet-team.github.io/geomodel/"><img src="https://img.shields.io/badge/docs-mkdocs-blue.svg" alt="Documentation"></a>
   <a href="https://github.com/birdnet-team/geomodel/releases"><img src="https://img.shields.io/badge/version-4.0-blue.svg" alt="Version 4.0"></a>
-  <img src="https://img.shields.io/badge/species-16%2C960-brightgreen" alt="16,960 species">
+  <img src="https://img.shields.io/badge/species-17%2C612-brightgreen" alt="17,612 species">
 </p>
 
 <p align="center">
@@ -41,7 +41,7 @@ scarce ones low, and the score's course over the year follows migration. A score
 Humans always pass (the apps use the class to detect speech), and domestic animals
 sit in the middle range everywhere. See [Scores](https://birdnet-team.github.io/geomodel/model/scores/).
 
-Version 4 covers 16,960 species of the BirdNET taxonomy (birds, mammals, amphibians,
+Version 4 covers 17,612 species of the BirdNET taxonomy (birds, mammals, amphibians,
 insects, reptiles, fish and a few others), each with a BirdNET id.
 
 ## Install

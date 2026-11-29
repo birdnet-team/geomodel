@@ -118,8 +118,8 @@ def main(argv=None) -> None:
 
     weekly = []
     for week in range(1, 49):
-        s = [model.scores(grid_lat[i:i + 8192], grid_lng[i:i + 8192], np.full(min(8192, len(grid_lat) - i), week))[:, columns]
-             for i in range(0, len(grid_lat), 8192)]
+        s = [model.scores(grid_lat[i:i + 8192], grid_lng[i:i + 8192], np.full(min(8192, len(grid_lat) - i), week),
+                          columns=columns) for i in range(0, len(grid_lat), 8192)]
         weekly.append(np.concatenate(s))
         print(f'\rweek {week}/48', end='', flush=True)
     print()
