@@ -250,7 +250,8 @@
 }
 
 #threshold-select,
-#barchart-threshold {
+#barchart-threshold,
+#barchart-sort {
   padding: 6px 10px;
   font-size: 0.9rem;
   border: 1px solid var(--md-default-fg-color--lightest, #ccc);
