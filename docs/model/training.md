@@ -73,8 +73,12 @@ change with c.
 ### Optimization
 
 AdamW (learning rate 1e-3, weight decay 1e-4), one-cycle schedule, batches of 1,024
-rows, gradient clipping at 5, six epochs. The epoch with the lowest validation loss
-is kept; training stops two epochs after the last improvement. The output bias
+rows, gradient clipping at 5, six epochs. The model after the last epoch is kept.
+Validation loss is lowest around the peak learning rate (epoch 1-2), but a teacher kept
+there spreads species into well-surveyed cells without records, and its student shows
+them: on the benchmark, a student of the last epoch has 8,262 instead of 15,843 entries
+scored >= 0.5 in cells where eBird has no record all year, at about the same rate of
+hidden regular species (0.66 % instead of 0.62 %). The output bias
 starts at -5 (rate 0.007), since most species are absent from most rows.
 
 ### Evaluation

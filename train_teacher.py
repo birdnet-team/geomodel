@@ -11,8 +11,10 @@ learns from the teacher's predictions.
 
 Training rows are (cell, week, taxon group) with their encounter rates; the loss
 (``model.loss.EncounterLoss``) is masked to the row's group and weighted by effort.
-The best epoch by validation loss is kept; training stops two epochs after the
-last improvement.
+The model after the last epoch is kept. Validation loss on held-out blocks is lowest
+around the peak of the learning-rate schedule, but a model kept there spreads species
+into well-surveyed cells where they have no records; ``--patience N`` keeps the best
+epoch by validation loss instead.
 
 With ``--benchmark`` the teacher is scored on the eBird benchmark at the end, and
 the test blocks join the training data (the benchmark then serves as the test set).
@@ -58,7 +60,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument('--batch-size', type=int, default=1024)
     p.add_argument('--lr', type=float, default=1e-3)
     p.add_argument('--weight-decay', type=float, default=1e-4)
-    p.add_argument('--patience', type=int, default=2, help='epochs without improvement before stopping')
+    p.add_argument('--patience', type=int, default=0, help='stop after this many epochs without validation improvement and keep the best; 0 trains all epochs and keeps the last')
     p.add_argument('--min-n', type=float, default=1.0, help='minimum observer-days for a training row')
     p.add_argument('--limit', type=int, default=0, help='use only this many training rows (smoke tests)')
     p.add_argument('--seed', type=int, default=0)
@@ -214,7 +216,7 @@ def main(argv=None) -> None:
         history.append(dict(epoch=epoch, train=total / batches, val=val_loss if len(val) else None))
         print(f'epoch {epoch:2d}  train {total / batches:7.3f}  val {val_loss:7.3f}  '
               f'{(time.time() - start) / 60:5.1f} min', flush=True)
-        if val_loss < best[0] or not len(val):  # without validation rows the last epoch is kept
+        if val_loss < best[0] or not len(val) or args.patience <= 0:  # the last epoch is kept without validation rows or patience
             best = (val_loss, epoch, {k: v.detach().cpu().clone() for k, v in model.state_dict().items()})
         elif epoch - best[1] >= args.patience:
             break
