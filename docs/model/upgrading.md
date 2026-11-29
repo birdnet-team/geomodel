@@ -42,10 +42,10 @@ including a single old vagrant record. A V4 score follows how often the species 
 encountered ([Scores](scores.md)): common species near 1, regular ones in the
 middle, rare visitors near 0. Lists filtered at the same line are therefore shorter
 where many people record. On the eBird benchmark, at 0.1, the V4.0 candidate passes
-213-232 bird species per cell and week in well-observed cells against 295-304 for
+212-231 bird species per cell and week in well-observed cells against 295-304 for
 V3.0.4, and 211 against 239 in thinly observed ones, while keeping 98 % of the
 regular species (V3.0.4: 97-99 %). Rare visitors in well-observed cells pass in
-49-69 % of the cell-weeks where eBird has them, against 81-90 % for V3.0.4.
+48-69 % of the cell-weeks where eBird has them, against 81-90 % for V3.0.4.
 (Numbers for the V4.0 candidate; they will be updated for the final release.)
 
 ### Threshold
