@@ -191,12 +191,19 @@
               '<option value="50">0.50</option>' +
             '</select>' +
           '</div>' +
+          '<div class="ctrl-group" id="barchart-sort-wrap" style="display:none">' +
+            '<label for="barchart-sort">Sort by</label>' +
+            '<select id="barchart-sort">' +
+              '<option value="max" selected>Max week</option>' +
+              '<option value="avg">Average</option>' +
+            '</select>' +
+          '</div>' +
           '<div class="ctrl-group" id="barchart-threshold-wrap" style="display:none">' +
-            '<label for="barchart-threshold">Min avg score</label>' +
+            '<label for="barchart-threshold" id="barchart-threshold-label">Min max score</label>' +
             '<select id="barchart-threshold">' +
               '<option value="1">0.01</option>' +
-              '<option value="5" selected>0.05</option>' +
-              '<option value="10">0.10</option>' +
+              '<option value="5">0.05</option>' +
+              '<option value="10" selected>0.10</option>' +
               '<option value="25">0.25</option>' +
               '<option value="50">0.50</option>' +
             '</select>' +
@@ -314,6 +321,7 @@
       document.getElementById("species-search-wrap").style.display = currentMode === "range" ? "" : "none";
       document.getElementById("threshold-wrap").style.display = currentMode === "list" ? "" : "none";
       document.getElementById("barchart-threshold-wrap").style.display = currentMode === "barchart" ? "" : "none";
+      document.getElementById("barchart-sort-wrap").style.display = currentMode === "barchart" ? "" : "none";
       document.getElementById("week-select-wrap").style.display = currentMode === "barchart" ? "none" : "";
       document.getElementById("species-panel").style.display = "none";
       document.getElementById("barchart-panel").style.display = "none";
@@ -335,6 +343,11 @@
     });
 
     document.getElementById("barchart-threshold").addEventListener("change", function () {
+      if (currentMode === "barchart" && marker) { var ll = marker.getLatLng(); renderBarCharts(ll.lat, ll.lng); }
+    });
+
+    document.getElementById("barchart-sort").addEventListener("change", function () {
+      document.getElementById("barchart-threshold-label").textContent = this.value === "max" ? "Min max score" : "Min avg score";
       if (currentMode === "barchart" && marker) { var ll = marker.getLatLng(); renderBarCharts(ll.lat, ll.lng); }
     });
 
@@ -844,6 +857,7 @@
 
   async function renderBarCharts(lat, lon) {
     var threshold = +document.getElementById("barchart-threshold").value / 100;
+    var byMax = document.getElementById("barchart-sort").value === "max";
     var nSpecies = labels.length;
     var CHUNK = 4096;
 
@@ -866,20 +880,28 @@
       // allProbs: Float32Array of 48 * nSpecies
       // Shape: [week0_sp0, week0_sp1, ..., week1_sp0, ...]
 
-      // Average score across 48 weeks per species
+      // Average and highest weekly score per species
       var avgProbs = new Float32Array(nSpecies);
+      var maxProbs = new Float32Array(nSpecies);
       for (var s = 0; s < nSpecies; s++) {
-        var sum = 0;
-        for (var wk = 0; wk < 48; wk++) sum += allProbs[wk * nSpecies + s];
+        var sum = 0, top = 0;
+        for (var wk = 0; wk < 48; wk++) {
+          var p = allProbs[wk * nSpecies + s];
+          sum += p;
+          if (p > top) top = p;
+        }
         avgProbs[s] = sum / 48;
+        maxProbs[s] = top;
       }
 
-      // Species above the average-score threshold, highest first
+      // Species at or above the threshold of the chosen statistic, highest first
+      var key = byMax ? maxProbs : avgProbs;
+      var other = byMax ? avgProbs : maxProbs;
       var indices = [];
       for (var si = 0; si < nSpecies; si++) {
-        if (avgProbs[si] >= threshold) indices.push(si);
+        if (key[si] >= threshold) indices.push(si);
       }
-      indices.sort(function (a, b) { return avgProbs[b] - avgProbs[a]; });
+      indices.sort(function (a, b) { return key[b] - key[a] || other[b] - other[a]; });
       var topIndices = indices;
 
       // Find global max across all selected species for normalization
@@ -897,14 +919,15 @@
       for (var ti2 = 0; ti2 < topIndices.length; ti2++) {
         var spIdx = topIndices[ti2];
         var lbl = labels[spIdx];
-        var avg = avgProbs[spIdx];
 
         html += '<div class="bc-species">' +
           '<div class="bc-header">' +
             '<span class="bc-rank">' + (ti2 + 1) + '</span>' +
             '<span class="bc-name">' + lbl.common + '</span>' +
             '<span class="bc-sci">' + lbl.sci + '</span>' +
-            '<span class="bc-avg">' + avg.toFixed(2) + ' avg</span>' +
+            '<span class="bc-avg">' + (byMax
+              ? maxProbs[spIdx].toFixed(2) + ' max \u00b7 ' + avgProbs[spIdx].toFixed(2) + ' avg'
+              : avgProbs[spIdx].toFixed(2) + ' avg \u00b7 ' + maxProbs[spIdx].toFixed(2) + ' max') + '</span>' +
           '</div>' +
           '<div class="bc-bars">';
 
@@ -926,10 +949,10 @@
       }
 
       document.getElementById("bc-coords").textContent =
-        lat.toFixed(4) + "\u00b0, " + lon.toFixed(4) + "\u00b0 \u00b7 " + topIndices.length + " species with an average of at least " + threshold.toFixed(2) + " \u00b7 bars scaled to " + globalMax.toFixed(2);
+        lat.toFixed(4) + "\u00b0, " + lon.toFixed(4) + "\u00b0 \u00b7 " + topIndices.length + " species with " + (byMax ? "a highest week" : "an average") + " of at least " + threshold.toFixed(2) + " \u00b7 bars scaled to " + globalMax.toFixed(2);
       document.getElementById("bc-container").innerHTML = html;
       document.getElementById("barchart-panel").style.display = "block";
-      setStatus(topIndices.length + " species with an average of at least " + threshold.toFixed(2) + " at (" + lat.toFixed(2) + ", " + lon.toFixed(2) + ")");
+      setStatus(topIndices.length + " species with " + (byMax ? "a highest week" : "an average") + " of at least " + threshold.toFixed(2) + " at (" + lat.toFixed(2) + ", " + lon.toFixed(2) + ")");
 
       // Build CSV for bar charts
       var csvLines = ["species_id,common_name,scientific_name"];
