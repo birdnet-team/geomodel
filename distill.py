@@ -118,11 +118,17 @@ def quantize_weights(model: nn.Module) -> None:
 # Targets
 # ---------------------------------------------------------------------------
 
-def envelope_mask(data: TrainingData, radius: int, skip_cells: np.ndarray | None = None) -> torch.Tensor:
+def envelope_mask(data: TrainingData, radius: int, skip_cells: np.ndarray | None = None,
+                  max_gap: int = 100) -> torch.Tensor:
     """``[species, 180, 360]`` True within ``radius`` one-degree bins of any record of the species.
 
-    ``skip_cells`` (boolean per cell) leaves the records of those cells out.
+    Gaps of up to ``max_gap`` bins enclosed by the envelope are filled: a stretch of
+    desert without observers in the middle of a range is not outside it (the teacher's
+    habitat match decides there). Larger enclosed areas stay out, such as the interior
+    of a continent ringed by the records of a coastal bird. ``skip_cells`` (boolean per
+    cell) leaves the records of those cells out.
     """
+
     cells = np.repeat(data.row_cell, np.diff(data.ptr))
     col = data.col
     if skip_cells is not None:
@@ -137,8 +143,22 @@ def envelope_mask(data: TrainingData, radius: int, skip_cells: np.ndarray | None
         x = occupied[i:i + 1000].float()[:, None]
         x = F.pad(x, (radius, radius, 0, 0), mode='circular')  # longitude wraps
         x = F.pad(x, (0, 0, radius, radius))                   # latitude does not
-        parts.append(F.max_pool2d(x, 2 * radius + 1, stride=1)[:, 0] > 0)
+        inside = (F.max_pool2d(x, 2 * radius + 1, stride=1)[:, 0] > 0).numpy()
+        parts.append(torch.from_numpy(np.stack([fill_gaps(m, max_gap) for m in inside])))
     return torch.cat(parts)
+
+
+def fill_gaps(inside: np.ndarray, max_gap: int) -> np.ndarray:
+    """``inside`` with every enclosed area of at most ``max_gap`` cells set (areas at the grid edge stay out)."""
+    from scipy.ndimage import label
+
+    gaps, n = label(~inside)
+    if n == 0:
+        return inside
+    small = np.bincount(gaps.ravel(), minlength=n + 1) <= max_gap
+    small[0] = False
+    small[np.unique(np.concatenate([gaps[0], gaps[-1], gaps[:, 0], gaps[:, -1]]))] = False
+    return inside | small[gaps]
 
 
 def rate_of_score(score: torch.Tensor, curve: dict = DEFAULT_CURVE) -> torch.Tensor:

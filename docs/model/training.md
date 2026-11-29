@@ -112,7 +112,11 @@ degrees (1° bins: about 440 km north-south, less east-west away from the equato
 about 220 km at 60° N) from any of its records. Habitat matching alone
 would put a species on every continent with a similar climate: a European forest
 bird in the forests of Japan. The envelope keeps the teacher's habitat knowledge
-local.
+local. Gaps of up to 100 bins enclosed by a species' envelope are filled, so that
+places without observers inside a range (the Sahara interior, the Changtang plateau
+in Tibet, the central Congo basin) are left to the teacher instead of being cut out.
+Larger enclosed areas, such as a continent's interior ringed by the records of a
+coastal bird, stay outside.
 
 **Humans and domestic animals** (`--ubiquitous`, `--population`). Their targets get a
 floor that grows with population density and built-up area, from 0.30 (humans) or

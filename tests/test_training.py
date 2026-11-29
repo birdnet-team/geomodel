@@ -1,7 +1,7 @@
 import numpy as np
 import torch
 
-from distill import envelope_mask, quantize_weights
+from distill import envelope_mask, fill_gaps, quantize_weights
 from model.model import create_model
 from training.data import HELD_OUT, TRAIN, TrainingData
 from training.ocean import antarctic_cells, marine_species, open_ocean
@@ -157,3 +157,15 @@ def test_held_out_years_past_lookup(tiny_training_file):
     assert report['Aves/past']['top10'] == 1.0 and report['Aves/past']['recall_regular'] == 1.0
     assert report['Aves/past']['logloss'] < report['Aves/flat']['logloss']
     assert set(report) >= {'Aves/flat', 'Aves/prevalence', 'Other/past'}
+
+
+def test_fill_gaps_fills_small_enclosed_areas_only():
+    inside = np.zeros((20, 40), bool)
+    inside[2:9, 2:9] = True
+    inside[4:6, 4:6] = False      # small gap inside the range
+    inside[2:18, 15:35] = True
+    inside[4:16, 17:33] = False   # large enclosed area (12 x 16)
+    out = fill_gaps(inside, max_gap=100)
+    assert out[4:6, 4:6].all()
+    assert not out[4:16, 17:33].any()
+    assert not out[0].any()       # outside the range stays out
