@@ -66,8 +66,8 @@ Reference values on the 2,325-cell benchmark:
 | model | clean | top | reach | season | GeoScore v2 |
 |---|---|---|---|---|---|
 | V3.0.4 | 71.4 | 63.5 | 97.4 | 32.4 | 66.2 |
-| V4.0 candidate | 84.2 | 86.8 | 98.1 | 50.8 | 80.0 |
-| V4.0 candidate, int8 weights | 84.0 | 86.4 | 98.1 | 50.8 | 79.8 |
+| V4.0 candidate | 84.1 | 86.4 | 98.1 | 51.7 | 80.1 |
+| V4.0 candidate, int8 weights | 84.0 | 86.4 | 98.1 | 51.7 | 80.0 |
 | V4.0 candidate, teacher | 85.1 | 87.5 | 97.3 | 53.7 | 80.9 |
 
 The teacher sees habitat, the released student only coordinates and week. The V4.0
