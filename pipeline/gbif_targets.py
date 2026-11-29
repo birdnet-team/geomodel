@@ -1,7 +1,7 @@
 """Stage 3: count observer-days per species and per taxon group from the stage-1 records.
 
     python -m pipeline.gbif_targets data/gbif_map data/species.csv data/targets \\
-        [--effort group|naturalist|modeled] [--bird-source all|ebird|prefer-ebird]
+        [--effort naturalist|modeled|group] [--bird-source prefer-ebird|ebird|all]
         [--half-life 10] [--ref-year 2026] [--min-year 0] [--max-year 0] [--threads 8] [--mem 24GB]
 
 The unit of evidence is the **observer-day**: one observer, one date, one H3 cell at
@@ -22,7 +22,7 @@ most bird data come from complete checklists (eBird) on which any species could 
 been reported. For the other groups it counts observer-days with any *modeled*
 species of the group (target-group background), since those records are incidental.
 
-With ``--effort naturalist`` the non-bird species share one effort instead: the
+With ``--effort naturalist`` (the default) the non-bird species share one effort instead: the
 observer-days with any record of any taxon outside eBird's bird-only checklists.
 Their rates are then shares of all naturalist activity in the place, which puts a
 crab, a frog and a mammal on one scale and gives a species real zeros where
@@ -34,7 +34,7 @@ Bird rates depend on how people report. On complete checklists (eBird) every
 species seen is listed; on platforms for single observations people tend to report
 notable birds (a sparrowhawk, a flock of bramblings) and leave out common ones, so
 an observer-day with only a sparrowhawk makes it look common. ``--bird-source ebird``
-counts birds (species and effort) from eBird's checklists only. ``prefer-ebird`` does
+counts birds (species and effort) from eBird's checklists only. ``prefer-ebird`` (the default) does
 so in every cell and week with at least ``--min-ebird`` eBird observer-days and uses
 all datasets elsewhere, so places with few eBird checklists keep their data. Species
 that eBird's dataset never reports (it leaves out sensitive species) keep their
@@ -104,7 +104,7 @@ def h3_parent_sql(res: int) -> str:
 
 
 def build(map_dir: str, species_csv: str, out_dir: str, *, half_life: float = 10.0, ref_year: int = 2026,
-          min_year: int = 0, max_year: int = 0, effort: str = 'group', bird_source: str = 'all',
+          min_year: int = 0, max_year: int = 0, effort: str = 'naturalist', bird_source: str = 'prefer-ebird',
           min_ebird: int = 5, threads: int = 8, mem: str = '24GB', temp_limit: str = '300GB',
           limit_files: int = 0, name_evidence: str | None = None) -> None:
     import duckdb
@@ -368,12 +368,13 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument('--ref-year', type=int, default=2026, help='year that counts fully')
     parser.add_argument('--min-year', type=int, default=0, help='drop records before this year (0 = keep all)')
     parser.add_argument('--max-year', type=int, default=0, help='drop records after this year (0 = keep all)')
-    parser.add_argument('--effort', default='group', choices=['group', 'naturalist', 'modeled'],
-                        help='effort of non-bird species: their own group, all naturalist observer-days, '
-                             'or naturalist observer-days with a modeled species')
-    parser.add_argument('--bird-source', default='all', choices=['all', 'ebird', 'prefer-ebird'],
-                        help="birds from every dataset, from eBird's checklists only, or from eBird where a "
-                             'cell and week has at least --min-ebird eBird observer-days')
+    parser.add_argument('--effort', default='naturalist', choices=['naturalist', 'modeled', 'group'],
+                        help='effort of non-bird species: all naturalist observer-days, naturalist '
+                             'observer-days with a modeled species, or their own group')
+    parser.add_argument('--bird-source', default='prefer-ebird', choices=['prefer-ebird', 'ebird', 'all'],
+                        help="birds from eBird where a cell and week has at least --min-ebird eBird "
+                             "observer-days and from every dataset elsewhere, from eBird's checklists only, "
+                             'or from every dataset')
     parser.add_argument('--min-ebird', type=int, default=5, help='eBird observer-days for prefer-ebird')
     parser.add_argument('--name-evidence', help='CSV (name, region, birdnet_id, n): records of a model species '
                         'in an H3 resolution-2 region that vote on what a reported name means there')

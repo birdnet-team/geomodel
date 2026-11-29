@@ -53,7 +53,7 @@ Without the option, all species share the same anchor.
 The V4 release uses the non-bird anchor. With the common anchor, much-heard frogs
 such as the spring peeper stay below 0.1 (0.07 in New York in April). With the
 non-bird anchor they reach 0.25, and non-birds take about 6 % of each place's top 20
-(40 % with the default `--effort group`, 1 % with naturalist effort and the common
+(40 % with `--effort group`, 1 % with naturalist effort and the common
 anchor). Much-photographed insects rise as well, which does no harm in a filter for
 sounds.
 

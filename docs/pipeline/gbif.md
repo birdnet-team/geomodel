@@ -44,7 +44,7 @@ multi-terabyte archive.
 ## Stage 3: encounter rates
 
 ```bash
-python -m pipeline.gbif_targets data/gbif_map data/species.csv data/targets --effort naturalist \
+python -m pipeline.gbif_targets data/gbif_map data/species.csv data/targets \
     --name-evidence data/name_evidence.csv
 ```
 
@@ -128,7 +128,20 @@ Most bird records come from complete checklists (eBird), on which any species se
 or heard would have been reported, so a bird missing from many observer-days in a
 cell is rare there. This makes the bird rate close to eBird's checklist frequency.
 
-**Other species** use, with `--effort naturalist`, all observer-days with any record
+Records from platforms for single observations do not work that way: people tend to
+report notable birds (a sparrowhawk, a flock of bramblings) and leave out common
+ones, so an observer-day with only a sparrowhawk makes it look common. By default
+(`--bird-source prefer-ebird`) birds, species and effort alike, are counted from
+eBird's checklists in every cell and week with at least five eBird observer-days
+(`--min-ebird`), and from all datasets elsewhere, so places with few checklists keep
+their data. Species that eBird's dataset never reports (it leaves out sensitive
+species) keep their records from the other datasets everywhere. Against counting
+birds from all datasets (`--bird-source all`), this lowers wrongly rejected
+detections in the [filter study](../evaluation/filter_study.md) from 1.0 to 0.8 %
+and regular species hidden below 0.1 from 0.90 to 0.80 %. `--bird-source ebird`
+uses eBird's checklists only.
+
+**Other species** use, with `--effort naturalist` (the default), all observer-days with any record
 of any taxon outside eBird's bird-only checklists. A frog's rate is then the share
 of naturalist activity in the cell that included the frog. This puts mammals,
 insects, frogs and fish on one scale, and a cell with plenty of naturalists but no

@@ -5,8 +5,8 @@ observers change, so a model that only fits the years it was trained on would ag
 badly between releases.
 
 ```bash
-python -m pipeline.gbif_targets data/gbif_map data/species.csv data/targets_y22 --effort naturalist --max-year 2022
-python -m pipeline.gbif_targets data/gbif_map data/species.csv data/targets_y23 --effort naturalist --min-year 2023
+python -m pipeline.gbif_targets data/gbif_map data/species.csv data/targets_y22 --max-year 2022
+python -m pipeline.gbif_targets data/gbif_map data/species.csv data/targets_y23 --min-year 2023
 python -m pipeline.dataset data/targets_y22 data/species.csv data/ee/habitat_res5.parquet data/train_y22.npz
 python -m pipeline.dataset data/targets_y23 data/species.csv data/ee/habitat_res5.parquet data/test_y23.npz
 python train_teacher.py data/train_y22.npz runs/teacher --tag teacher_y22 --seed 1 \

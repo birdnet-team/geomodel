@@ -32,7 +32,7 @@ A full rebuild, with the paths used throughout the documentation:
 ```bash
 unzip -p gbif_download.zip occurrence.txt | python -m pipeline.gbif_map data/gbif_map --workers 8
 python -m pipeline.taxonomy taxonomy.csv data/species.csv --cache data/gbif_keys.json
-python -m pipeline.gbif_targets data/gbif_map data/species.csv data/targets --effort naturalist
+python -m pipeline.gbif_targets data/gbif_map data/species.csv data/targets --name-evidence data/name_evidence.csv
 python -m pipeline.earthengine cells data/ee/cells_res5.txt
 python -m pipeline.earthengine habitat data/ee/cells_res5.txt data/ee/habitat_parts
 python -m pipeline.earthengine collect data/ee/habitat_parts data/ee/habitat_res5.parquet
