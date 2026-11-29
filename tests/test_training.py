@@ -89,6 +89,8 @@ def test_antarctic_cells_cover_the_ice_and_not_the_sea():
     lat, lng = antarctic_cells(res=2)
     assert len(lat) and lat.max() < -60
     assert lat.min() < -85  # reaches the pole
+    near = lat < -89
+    assert len(np.unique(np.floor(lng[near] / 30))) == 12  # dense on the circles around the pole
     assert not open_ocean(lat, lng).any()
 
 

@@ -122,8 +122,8 @@ floor that grows with population density and built-up area, from 0.30 (humans) o
 land) join the pool, and at sea every species except the marine ones is set to
 zero. Marine species are those recorded in at least five open-ocean training rows.
 Without this, the student interpolates freely over water and land species near a
-coast spill hundreds of kilometers offshore. The land south of 60°S (H3 resolution 4)
-is handled the same way: the habitat layers end at 57°S, the birds and seals of
+coast spill hundreds of kilometers offshore. The land south of 60°S (H3 resolution 4,
+resolution 6 within 1.5° of the pole, where longitude changes fast) is handled the same way: the habitat layers end at 57°S, the birds and seals of
 Antarctica are marine species, and without these cells the student carried African
 species down the same meridians onto the ice (Common Swift 0.89 at 85°S, Barn Swallow
 0.59 at the South Pole).
