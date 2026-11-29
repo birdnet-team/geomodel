@@ -25,6 +25,6 @@ jobs:
       - name: Install test dependencies
         run: |
           pip install torch --index-url https://download.pytorch.org/whl/cpu
-          pip install numpy pandas pyarrow "h3>=4" duckdb global-land-mask onnx onnxscript onnxruntime pytest
+          pip install numpy pandas pyarrow "h3>=4" scipy duckdb global-land-mask onnx onnxscript onnxruntime pytest
       - name: Run tests
         run: python -m pytest -q tests
