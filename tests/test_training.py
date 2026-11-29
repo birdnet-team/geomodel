@@ -4,7 +4,7 @@ import torch
 from distill import envelope_mask, quantize_weights
 from model.model import create_model
 from training.data import HELD_OUT, TRAIN, TrainingData
-from training.ocean import marine_species, open_ocean
+from training.ocean import antarctic_cells, marine_species, open_ocean
 
 
 def test_training_data_batch(tiny_training_file):
@@ -83,6 +83,13 @@ def test_weight_rounding_matches_int8_grid():
 def test_small_islands_are_not_open_ocean():
     # Cape Verde (Santo Antão), Attu, Great Barrier Island: land within a few km of the point
     assert not open_ocean([16.59, 52.39, -36.24], [-24.24, 173.58, 175.51]).any()
+
+
+def test_antarctic_cells_cover_the_ice_and_not_the_sea():
+    lat, lng = antarctic_cells(res=2)
+    assert len(lat) and lat.max() < -60
+    assert lat.min() < -85  # reaches the pole
+    assert not open_ocean(lat, lng).any()
 
 
 def test_student_with_env_head_loads(tmp_path):

@@ -25,9 +25,10 @@ Three options change the teacher's targets:
   population density and built-up area (humans 0.30-0.50, domestic animals
   0.25-0.50), whether or not the training data have them. Species listed there
   without data (e.g. the domestic dog) are added as outputs.
-* the ocean rule (on unless ``--no-ocean``): open-ocean cells join the pool, and at
-  sea only marine species (recorded repeatedly in open-ocean training cells) keep
-  their rates, so land species do not spill offshore.
+* the ocean rule (on unless ``--no-ocean``): open-ocean cells and the land of
+  Antarctica (which has no habitat data) join the pool, and there only marine
+  species (recorded repeatedly in open-ocean training cells) keep their rates, so
+  land species do not spill offshore or onto the ice.
 
 ``--holdout-km`` leaves records near benchmark cells out of the envelope and the
 marine species, for a strictly spatial test with a teacher trained the same way.
@@ -55,7 +56,7 @@ import torch.nn.functional as F
 from model.io import DEFAULT_CURVE, curve_terms, load as load_checkpoint
 from model.model import create_model
 from training.data import TrainingData
-from training.ocean import marine_species, ocean_cells, open_ocean
+from training.ocean import ANTARCTIC, antarctic_cells, marine_species, ocean_cells, open_ocean
 
 
 def parse_args(argv=None) -> argparse.Namespace:
@@ -204,18 +205,20 @@ def main(argv=None) -> None:
 
     marine = sea = None
     if args.ocean:
-        # Open-ocean cells join the pool (no habitat data there); only marine species
-        # keep their rates at sea.
+        # Open-ocean cells and Antarctic land join the pool (no habitat data there); only
+        # marine species keep their rates at sea and on the ice.
         sea_lat, sea_lng = ocean_cells()
+        ice_lat, ice_lng = antarctic_cells()
+        sea_lat, sea_lng = np.concatenate([sea_lat, ice_lat]), np.concatenate([sea_lng, ice_lng])
         no_data = np.clip((np.zeros((len(sea_lat), raw.shape[1]), np.float32) - teacher.feature_mean)
                           / teacher.feature_std, -6, 6).astype(np.float32)
         features = np.concatenate([features, no_data])
         pool_hex += [h3.latlng_to_cell(float(a), float(b), 5) for a, b in zip(sea_lat, sea_lng)]
         lat_all, lng_all = np.concatenate([lat_all, sea_lat]), np.concatenate([lng_all, sea_lng])
         has_habitat = np.concatenate([np.ones(len(habitat), bool), data.cell_has_habitat, np.zeros(len(sea_lat), bool)])
-        sea = torch.from_numpy(open_ocean(lat_all, lng_all) & ~has_habitat).to(device)
+        sea = torch.from_numpy((open_ocean(lat_all, lng_all) | (lat_all < ANTARCTIC)) & ~has_habitat).to(device)
         marine = torch.from_numpy(marine_species(data, skip_cells=skip)).to(device)
-        print(f'ocean: {len(sea_lat)} open-ocean cells added, {int(sea.sum())} pool cells at sea, '
+        print(f'ocean: {len(sea_lat) - len(ice_lat)} open-ocean and {len(ice_lat)} Antarctic cells added, {int(sea.sum())} pool cells at sea, '
               f'{int(marine.sum())} marine species', flush=True)
     pool_lat = torch.from_numpy(lat_all).to(device)
     pool_lng = torch.from_numpy(lng_all).to(device)

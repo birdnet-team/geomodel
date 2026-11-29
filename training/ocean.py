@@ -9,6 +9,12 @@ open-ocean training cells.
 Land is the 1 km mask of ``global_land_mask``. A point is open ocean when the mask
 has no land within ``buffer_km`` (tested on a filled disc of points), and a cell with
 habitat data always counts as land, so small islands and coasts keep their species.
+
+Antarctica is treated like the sea. The habitat layers end south of 57°S, so the
+pool has no Antarctic land and the student would extend its fit there freely (a
+swift at the South Pole). ``antarctic_cells`` adds the land south of 60°S to the
+pool, and there too only marine species keep their rates: the birds and seals of
+Antarctica all feed at sea, and the envelope removes them far from their records.
 """
 
 from __future__ import annotations
@@ -16,6 +22,7 @@ from __future__ import annotations
 import numpy as np
 
 EARTH_RADIUS_KM = 6371.0
+ANTARCTIC = -60.0  # latitude south of which land counts as sea
 
 
 def _ring(lat: np.ndarray, lng: np.ndarray, radius_km: float, bearings: int) -> tuple[np.ndarray, np.ndarray]:
@@ -55,6 +62,17 @@ def ocean_cells(res: int = 3, buffer_km: float = 25.0) -> tuple[np.ndarray, np.n
     cells = [c for base in h3.get_res0_cells() for c in h3.cell_to_children(base, res)]
     centers = np.array([h3.cell_to_latlng(c) for c in cells])
     keep = open_ocean(centers[:, 0], centers[:, 1], buffer_km)
+    return centers[keep, 0].astype(np.float32), centers[keep, 1].astype(np.float32)
+
+
+def antarctic_cells(res: int = 4, south: float = ANTARCTIC, buffer_km: float = 25.0) -> tuple[np.ndarray, np.ndarray]:
+    """Centers of H3 cells at ``res`` south of ``south`` that are not open ocean (resolution 4: ~1,800 km² each)."""
+    import h3
+
+    cells = [c for base in h3.get_res0_cells() for c in h3.cell_to_children(base, res)]
+    centers = np.array([h3.cell_to_latlng(c) for c in cells])
+    centers = centers[centers[:, 0] < south]
+    keep = ~open_ocean(centers[:, 0], centers[:, 1], buffer_km)
     return centers[keep, 0].astype(np.float32), centers[keep, 1].astype(np.float32)
 
 
