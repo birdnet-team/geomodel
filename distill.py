@@ -85,6 +85,9 @@ def parse_args(argv=None) -> argparse.Namespace:
                    help="humans and domestic animals with their score profiles ('' for none)")
     p.add_argument('--population', help='population table (pipeline.earthengine population), for the floors')
     p.add_argument('--no-ocean', dest='ocean', action='store_false', help='no ocean rule (training/ocean.py)')
+    p.add_argument('--score-weight', type=float, default=0.0,
+                   help='weight of a second loss on the scores (score curve applied to both rates), which '
+                        'counts errors at low rates on the scale a filter line uses (0 = off)')
     # evaluation
     p.add_argument('--benchmark', help='eBird benchmark prefix')
     p.add_argument('--holdout-km', type=float, default=0.0,
@@ -291,6 +294,7 @@ def main(argv=None) -> None:
     n_params = sum(p.numel() for n, p in student.named_parameters() if not n.startswith('env_head'))
     print(f'pool {n_pool} cells; student {n_params / 1e6:.2f} M parameters (about {n_params / 1e6:.1f} MB as INT8)', flush=True)
 
+    score_gain, score_offset = curve_terms(DEFAULT_CURVE, per_species=False)
     student.train()
     running = 0.0
     for step in range(1, args.steps + 1):
@@ -310,6 +314,12 @@ def main(argv=None) -> None:
                 target[:, floor_cols] = torch.maximum(target[:, floor_cols], floor_rates[i])
         out = student(pool_lat[i], pool_lng[i], week, return_env=False)
         loss = F.binary_cross_entropy_with_logits(out['species_logits'], target, reduction='none').sum(1).mean()
+        if args.score_weight:
+            # logit(score) = offset + gain * ln(rate); BCE on rates hardly sees 0.1 % vs 0.5 %, the scores do
+            score_logit = score_offset + score_gain * F.logsigmoid(out['species_logits'])
+            target_score = torch.sigmoid(score_offset + score_gain * torch.log(target.clamp_min(1e-8)))
+            loss = loss + args.score_weight * F.binary_cross_entropy_with_logits(
+                score_logit, target_score, reduction='none').sum(1).mean()
         opt.zero_grad(set_to_none=True)
         loss.backward()
         nn.utils.clip_grad_norm_(student.parameters(), 5.0)
