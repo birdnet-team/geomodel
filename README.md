@@ -31,14 +31,14 @@
 
 The geomodel predicts which species can be expected at a place in a given week of
 the year. It takes latitude, longitude and week (1-48, four per month) and returns a
-score per species. BirdNET apps use it to filter and rank what the audio model
-detects: a detection of a species that does not occur there scores low and is
-hidden or flagged.
+score per species. It filters and ranks what the BirdNET audio models detect: a
+detection of a species that does not occur there scores low and can be hidden or
+flagged.
 
 The score follows how often a species is encountered. Common species score high,
 scarce ones low, and the score's course over the year follows migration. A score of
-0.1 corresponds to a species reported on about 0.3 % of checklists in the area.
-Humans always pass (the apps use the class to detect speech), and domestic animals
+0.1 corresponds to a species reported on about 0.3 % of eBird checklists in the area.
+Humans always pass (the human class is used to detect speech), and domestic animals
 sit in the middle range everywhere. See [Scores](https://birdnet-team.github.io/geomodel/model/scores/).
 
 Version 4 covers 17,612 species of the BirdNET taxonomy (birds, mammals, amphibians,
@@ -56,9 +56,7 @@ pip install -r requirements.txt
 ## Use a released model
 
 The [releases page](https://github.com/birdnet-team/geomodel/releases) has a PyTorch
-checkpoint with its label file, and ONNX, TFLite and TorchScript exports. V4.0 is
-not released yet. Until it is, the latest release is V3.0.4, and the same commands
-work with its checkpoint (`..._V3.0.4_Global_14K_FP32.pt` next to its label file).
+checkpoint with its label file, and ONNX, LiteRT, TorchScript and Core ML exports.
 
 ```bash
 python predict.py BirdNET+_Geomodel_V4.0_Global_17K.pt --lat 50.83 --lon 12.92 --week 22
@@ -66,8 +64,8 @@ python predict.py BirdNET+_Geomodel_V4.0_Global_17K.pt --lat 50.83 --lon 12.92 -
 ```
 
 The exports take one float32 tensor `[batch, 3]` (latitude, longitude, week) and
-return `[batch, n_species]` scores in label order. The apps ship the INT8 ONNX file
-(weights stored as int8, computed in float32). Its scores are within about 0.2 of
+return `[batch, n_species]` scores in label order. The INT8 ONNX file (weights
+stored as int8, computed in float32) is the smallest, under 10 MB. Its scores are within about 0.2 of
 the FP32 model, usually much closer.
 
 ## How the model is built
@@ -117,13 +115,13 @@ python -m evaluation.benchmark   CHECKPOINT data/benchmark/bench_20k --taxonomy 
 python -m evaluation.seasonality CHECKPOINT data/benchmark/bench_20k --taxonomy taxonomy.csv  # migrants passed outside their season
 python -m evaluation.groups      CHECKPOINT data/benchmark/bench_20k --taxonomy taxonomy.csv  # how taxon groups share the top of the lists
 python -m evaluation.status_trends score CHECKPOINT data/st_2023_0p5.npz --taxonomy taxonomy.csv  # eBird Status & Trends maps
-python -m evaluation.filter_study CHECKPOINT geofilter_pairs.parquet --taxonomy taxonomy.csv  # effect on app detections
+python -m evaluation.filter_study CHECKPOINT geofilter_pairs.parquet --taxonomy taxonomy.csv  # effect on audio detections
 python -m evaluation.range_maps  CHECKPOINT maps/ --species "Hirundo rustica" --taxonomy taxonomy.csv  # weekly range maps (GIF)
 python -m evaluation.held_out_years test_y23.npz train_y22.npz --model y22=teacher_y22.pt        # later years vs earlier ones
 python -m pytest tests                                                                        # unit tests
 ```
 
-The benchmark, Status & Trends maps and app recordings are not distributed with the
+The benchmark, Status & Trends maps and detection data are not distributed with the
 repository. The [documentation](https://birdnet-team.github.io/geomodel/) describes
 their formats.
 
@@ -138,7 +136,7 @@ distill.py       student: coordinates + week
 package.py       release checkpoint (labels, score curve, floors, caps)
 convert.py       ONNX / TFLite / TorchScript exports
 predict.py       species list for a place and week
-evaluation/      benchmark, seasonality, Status & Trends, app filter study, range maps
+evaluation/      benchmark, seasonality, Status & Trends, filter study, range maps
 data/            small curated inputs (humans and domestic animals)
 docs/            documentation and the web demo
 scripts/         demo animation (demo_gif.py)

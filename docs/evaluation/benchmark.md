@@ -13,7 +13,7 @@ eBird code. The training targets play no part in it.
 
 ## Frequency classes and effort strata
 
-Per cell, week and species, with $f$ the share of complete checklists that report it:
+Per cell, week and species, with $f$ the share of complete eBird checklists that report it:
 
 | class | frequency |
 |---|---|
@@ -22,8 +22,8 @@ Per cell, week and species, with $f$ the share of complete checklists that repor
 | vagrant | $0 < f < 0.1\,\%$ |
 | unreported | $f = 0$ |
 
-A zero means "absent or rare" only where many checklists exist, so cell-weeks are
-grouped by checklists that week: **thin** (< 100), **medium** (100-999) and
+A zero means "absent or rare" only where many eBird checklists exist, so cell-weeks
+are grouped by eBird checklists that week: **thin** (< 100), **medium** (100-999) and
 **dense** (≥ 1,000). Rare-species numbers are read from the dense stratum, recall
 of common species from all of them.
 
@@ -40,7 +40,7 @@ of common species from all of them.
 | `logloss` | binary cross-entropy against the frequencies |
 
 plus `seasonality`: for each cell with at least 24 well-observed weeks (≥ 100
-checklists) and each species whose frequency there changes by at least five points
+eBird checklists) and each species whose frequency there changes by at least five points
 over the year, the correlation across weeks between prediction and frequency; the
 median is reported.
 
@@ -66,9 +66,8 @@ Reference values on the 2,325-cell benchmark:
 | model | clean | top | reach | season | GeoScore v2 |
 |---|---|---|---|---|---|
 | V3.0.4 | 71.4 | 63.5 | 97.4 | 32.4 | 66.2 |
-| V4.0 candidate | 84.1 | 86.2 | 98.2 | 52.0 | 80.1 |
-| V4.0 candidate, int8 weights | 84.2 | 86.3 | 98.1 | 52.2 | 80.2 |
-| V4.0 candidate, teacher | 85.1 | 87.5 | 97.3 | 53.7 | 80.9 |
+| V4.0 | 83.5 | 85.7 | 98.1 | 51.2 | 79.6 |
+| V4.0, int8 weights | 83.3 | 85.7 | 98.1 | 51.3 | 79.6 |
+| V4.0 teacher | 85.4 | 86.9 | 97.3 | 53.8 | 80.8 |
 
-The teacher sees habitat, the released student only coordinates and week. The V4.0
-values will be replaced by those of the final release.
+The teacher sees habitat, the released student only coordinates and week.
