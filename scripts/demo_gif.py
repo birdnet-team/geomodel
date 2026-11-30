@@ -4,9 +4,10 @@
     python scripts/demo_gif.py CHECKPOINT --species "Barn Swallow" "Arctic Tern" --cols 2
 
 Species are given by common or scientific name (case-insensitive substring of the
-label file). Each panel shows the score on a 1° grid (``--resolution``); the color
-scale of a species runs from 0 to the 99th percentile of its scores above zero over
-the year, so species with low scores everywhere are still visible.
+label file). Each panel shows the score on a 1° grid (``--resolution``) where it
+reaches the recommended line of 0.1, that is, where the species passes the filter. The
+color scale of a species runs from 0.1 to the 99th percentile of its scores over the
+year.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ from predict import read_labels  # noqa: E402
 
 DEFAULT_SPECIES = ['Common Cuckoo', 'Ruby-throated Hummingbird', 'European Bee-eater', 'Amur Falcon', 'Common Swift',
                    'Rufous Hummingbird', 'European Roller', 'Northern Wheatear', 'Bobolink']
+LINE = 0.1  # recommended filter line; lower scores are not drawn
 MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
 
@@ -69,8 +71,8 @@ def render(scores: np.ndarray, titles: list[str], vmax: list[float], week: int, 
         ax.add_feature(cfeature.OCEAN, facecolor='#dce9f2', zorder=0)
         ax.add_feature(cfeature.LAND, facecolor='#f0f0ef', edgecolor='none', zorder=0)
         ax.add_feature(cfeature.COASTLINE, linewidth=0.3, color='#999999', zorder=3)
-        grid = np.ma.masked_less_equal(scores[:, k].reshape(n_lat, n_lng), 0.005)
-        ax.pcolormesh(lng_edges, lat_edges, grid, cmap=cmap, norm=mpl.colors.Normalize(0.0, vmax[k]),
+        grid = np.ma.masked_less(scores[:, k].reshape(n_lat, n_lng), LINE)
+        ax.pcolormesh(lng_edges, lat_edges, grid, cmap=cmap, norm=mpl.colors.Normalize(LINE, vmax[k]),
                       transform=ccrs.PlateCarree(), zorder=2)
         ax.set_title(title, fontsize=max(7, int(width / 100 * 0.7)), fontweight='bold', color='#222222', pad=3)
         for spine in ax.spines.values():
@@ -124,7 +126,7 @@ def main(argv=None) -> None:
         print(f'\rweek {week}/48', end='', flush=True)
     print()
     stacked = np.stack(weekly)
-    vmax = [max(0.05, float(np.percentile(v[v > 0], 99))) if (v > 0).any() else 1.0
+    vmax = [max(2 * LINE, float(np.percentile(v[v >= LINE], 99))) if (v >= LINE).any() else 1.0
             for v in (stacked[:, :, k].ravel() for k in range(len(columns)))]
     frames = [render(stacked[w], [t for _, t in chosen], vmax, w + 1, args.resolution, min(args.cols, len(chosen)),
                      args.width, args.height) for w in range(48)]
