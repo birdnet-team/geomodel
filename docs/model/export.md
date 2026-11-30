@@ -34,6 +34,14 @@ The release files on GitHub are made with the
 the same model definition and also produces Core ML packages and LiteRT files that
 use built-in operators only.
 
+The release checkpoint and its labels are in `checkpoints/` (Git LFS). Publishing a
+GitHub release runs the workflow `.github/workflows/release.yml`: it converts the
+checkpoint whose version matches the tag (tag `v4.0`: `BirdNET+_Geomodel_V4.0_*.pt`)
+to every format with the model converter, compares each export with PyTorch, tests the
+Core ML packages on macOS and, when all tests pass, attaches the files and
+`SHA256SUMS.txt` to the release. Run it by hand with a draft release's tag to fill the
+draft before publishing.
+
 ## What the exports compute
 
 All formats take one float32 tensor of shape `(batch, 3)` with the columns latitude

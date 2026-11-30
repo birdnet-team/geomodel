@@ -1,0 +1,2 @@
+# Release checkpoints are stored with Git LFS
+checkpoints/*.pt filter=lfs diff=lfs merge=lfs -text

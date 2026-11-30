@@ -134,6 +134,7 @@ training/        training file loader, ocean rule
 train_teacher.py teacher: coordinates + week + habitat
 distill.py       student: coordinates + week
 package.py       release checkpoint (labels, score curve, floors, caps)
+checkpoints/     the release checkpoint and its labels (Git LFS)
 convert.py       ONNX / TFLite / TorchScript exports
 predict.py       species list for a place and week
 evaluation/      benchmark, seasonality, Status & Trends, filter study, range maps

@@ -25,7 +25,8 @@ outputs/plots/
 
 # Exclude outputs dir
 outputs/
-checkpoints/
+checkpoints/*
+!checkpoints/BirdNET+_Geomodel_*
 
 # Exclude dev files
 commands.txt
@@ -205,6 +206,3 @@ cython_debug/
 
 # PyPI configuration file
 .pypirc
-
-
-checkpoints

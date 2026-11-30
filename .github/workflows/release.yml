@@ -1,0 +1,193 @@
+# Builds the release assets from the checkpoint in checkpoints/ and attaches them to the
+# GitHub release: the checkpoint and its labels, ONNX (FP32, FP16, INT8), LiteRT (FP32, FP16),
+# TorchScript, TensorFlow SavedModel and Core ML (FP32, FP16), plus SHA256SUMS.txt.
+#
+# The conversion uses convert_geomodel.py of birdnet-team/model-converter at CONVERTER_REF.
+# Every export is compared with the PyTorch model (test_geomodel.py); the Core ML models are
+# tested on macOS, the only OS that runs them. Assets are uploaded only when all tests passed.
+#
+# The tag selects the checkpoint: tag v4.0 -> checkpoints/BirdNET+_Geomodel_V4.0_*.pt, with
+# its labels in checkpoints/<name>_labels.txt.
+#
+# Runs when a release is published. To fill a draft release before publishing, run it by hand
+# (Actions tab, "Run workflow") on the branch to release and give the draft's tag; publishing
+# then runs it again and replaces the assets with identical files.
+name: Release assets
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag of the release (draft or published) that receives the assets
+        required: true
+
+concurrency:
+  group: release-assets-${{ github.event.release.tag_name || inputs.tag }}
+
+permissions:
+  contents: read
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+  PYTHON_VERSION: '3.11'
+  CONVERTER_REPO: birdnet-team/model-converter
+  # Pinned so that a release can be rebuilt with the same converter
+  CONVERTER_REF: c7f7447930a25c46410744f0b57d4db511442c56
+  # Model directory in model-converter whose model.py matches the checkpoint's architecture
+  CONVERTER_MODEL: 04_BirdNET+_Geomodel_V4.0_Global_17K
+
+jobs:
+  convert:
+    name: Convert and test (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    outputs:
+      name: ${{ steps.find.outputs.name }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.release.tag_name || github.ref }}
+          lfs: true
+
+      - name: Find the checkpoint for the tag
+        id: find
+        run: |
+          version=${TAG#[vV]}
+          shopt -s nullglob
+          files=(checkpoints/BirdNET+_Geomodel_V${version}_*.pt)
+          if [ ${#files[@]} -ne 1 ]; then
+            echo "Expected one checkpoint for V$version in checkpoints/, found ${#files[@]}"; exit 1
+          fi
+          name=$(basename "${files[0]}" .pt)
+          test -f "checkpoints/${name}_labels.txt" || { echo "Missing checkpoints/${name}_labels.txt"; exit 1; }
+          echo "name=$name" | tee -a "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v5
+        with:
+          repository: ${{ env.CONVERTER_REPO }}
+          ref: ${{ env.CONVERTER_REF }}
+          path: converter
+
+      - name: Fetch the taxonomy from Git LFS
+        working-directory: converter
+        run: git lfs pull --include "BirdNET+_Taxonomy_*.csv"
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: converter/requirements.txt
+
+      # CPU builds of torch keep the install small
+      - name: Install requirements
+        run: |
+          pip install torch==2.9.0 torchvision==0.24.0 torchaudio==2.9.0 \
+            --index-url https://download.pytorch.org/whl/cpu
+          pip install -r converter/requirements.txt
+
+      - name: Convert
+        working-directory: converter
+        env:
+          NAME: ${{ steps.find.outputs.name }}
+        run: >-
+          python convert_geomodel.py -m "$CONVERTER_MODEL" --checkpoint "../checkpoints/$NAME.pt"
+          --no-class-pruning -o ../export
+
+      - name: Test (TorchScript, ONNX, LiteRT, SavedModel)
+        working-directory: converter
+        env:
+          NAME: ${{ steps.find.outputs.name }}
+        run: >-
+          python test_geomodel.py -e "../export/$NAME" --model-dir "models/$CONVERTER_MODEL"
+          --expect LiteRT LRT_fp16 ONNX ONNX_fp16 SavedModel Checkpoint
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: export
+          path: export/${{ steps.find.outputs.name }}/
+          if-no-files-found: error
+          retention-days: 3
+
+  coreml:
+    name: Test Core ML (macOS)
+    needs: convert
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: ${{ env.CONVERTER_REPO }}
+          ref: ${{ env.CONVERTER_REF }}
+          path: converter
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      # What test_geomodel.py imports, at the versions of the converter's requirements.txt
+      # (onnxruntime-gpu has no macOS build, so the CPU package stands in for it)
+      - name: Install test requirements
+        working-directory: converter
+        run: |
+          grep -E '^(torch|torchaudio|librosa|coremltools)==' requirements.txt > requirements-ci.txt
+          ort=$(grep -E '^onnxruntime-gpu==' requirements.txt | sed 's/-gpu//')
+          pip install -r requirements-ci.txt "$ort" ai-edge-litert pandas
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: export
+          path: export
+
+      - name: Test (Core ML)
+        working-directory: converter
+        run: python test_geomodel.py -e ../export --model-dir "models/$CONVERTER_MODEL" --expect CoreML CML_fp16
+
+  upload:
+    name: Upload release assets
+    needs: [convert, coreml]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      NAME: ${{ needs.convert.outputs.name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.release.tag_name || github.ref }}
+          lfs: true
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: export
+          path: export
+
+      - name: Assemble the assets
+        run: |
+          set -euo pipefail
+          a=assets; mkdir -p "$a"
+          cmp "checkpoints/${NAME}_labels.txt" export/labels.txt
+          cp "checkpoints/$NAME.pt" "$a/${NAME}_FP32.pt"
+          cp "checkpoints/${NAME}_labels.txt" "$a/${NAME}_Labels.txt"
+          cp export/onnx/model.onnx "$a/${NAME}_FP32.onnx"
+          cp export/onnx/model_fp16.onnx "$a/${NAME}_FP16.onnx"
+          cp export/onnx/model_int8.onnx "$a/${NAME}_INT8.onnx"
+          cp export/tf/model.tflite "$a/${NAME}_FP32.tflite"
+          cp export/tf/model_fp16.tflite "$a/${NAME}_FP16.tflite"
+          cp export/torchscript/model.pt "$a/${NAME}_TorchScript.pt"
+          (cd export/tf && zip -q -r -X "$GITHUB_WORKSPACE/$a/${NAME}_FP32_TF.zip" \
+            saved_model.pb variables fingerprint.pb $(test -d assets && echo assets))
+          (cd export/coreml && zip -q -r -X "$GITHUB_WORKSPACE/$a/${NAME}_CoreML_FP32.zip" model.mlpackage \
+            && zip -q -r -X "$GITHUB_WORKSPACE/$a/${NAME}_CoreML_FP16.zip" model_fp16.mlpackage)
+          cp LICENSE-MODELS.md ACCEPTABLE_USE.md "$a/"
+          cd "$a" && sha256sum * > ../SHA256SUMS.txt && mv ../SHA256SUMS.txt . && ls -l
+
+      - name: Upload to the release
+        run: gh release upload "$TAG" assets/* --clobber --repo "$GITHUB_REPOSITORY"
