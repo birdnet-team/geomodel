@@ -141,6 +141,14 @@ detections in the [filter study](../evaluation/filter_study.md) from 1.0 to 0.8 
 and regular species hidden below 0.1 from 0.90 to 0.80 %. `--bird-source ebird`
 uses eBird's checklists only.
 
+`--bird-source tiered` adds a middle step for cells and weeks where eBird is thin:
+birds come from eBird and the other list-like datasets, those with at least 15 bird
+records per observer-day (national checklist portals, bird atlases), if together
+they reach `--min-ebird` observer-days, and from all datasets only where they do
+not. In rural eastern Germany, where single-observation platforms outnumber eBird
+two to seven times, they report the Common Blackbird on 2-9 % of observer-days
+against 37-66 % on eBird and 17-43 % on the national checklist portal.
+
 **Other species** use, with `--effort naturalist` (the default), all observer-days with any record
 of any taxon outside eBird's bird-only checklists. A frog's rate is then the share
 of naturalist activity in the cell that included the frog. This puts mammals,

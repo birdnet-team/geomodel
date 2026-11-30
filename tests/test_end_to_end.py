@@ -198,6 +198,37 @@ def test_modeled_effort_counts_only_days_with_modeled_species(work):
 
 
 
+def test_tiered_bird_source(tmp_path):
+    """--bird-source tiered: where eBird is thin, birds come from eBird plus list-like datasets
+    (many species per observer-day) if those reach --min-ebird observer-days; incidental datasets drop out there."""
+    rows = []
+    def add(obs, day, dataset, keys):
+        for k in keys:
+            rows.append([obs, '', '1', '2021', '5', str(day), '50.8000', '12.9000', '', dataset, 'false', '212', str(k)])
+    add('e1', 8, EBIRD, [101, 102])                                # one eBird observer-day: below --min-ebird 2
+    add('a1', 9, 'atlas', [101, 102] + list(range(1000, 1016)))    # list-like: 18 bird records per observer-day
+    add('a2', 10, 'atlas', [101, 102] + list(range(1000, 1016)))
+    for i, day in enumerate((11, 12, 13)):
+        add(f'i{i}', day, 'inat', [102])                           # incidental: one record per observer-day
+    (tmp_path / 'occ.txt').write_text('\t'.join(COLUMNS) + '\n' + '\n'.join('\t'.join(r) for r in rows) + '\n')
+    pd.DataFrame([dict(birdnet_id=b, scientific_name=f'Species {b}', common_name=f'Species {b}', taxon_group=g,
+                       ebird_code=c, gbif_key=k, how='gbif_id') for k, _, b, g, c, _, _ in SPECIES]
+                 ).to_csv(tmp_path / 'species.csv', index=False)
+    with open(tmp_path / 'occ.txt', 'rb') as f:
+        out = subprocess.run([sys.executable, '-m', 'pipeline.gbif_map', f'{tmp_path}/map', '--workers', '1'], stdin=f,
+                             cwd=ROOT, capture_output=True, text=True, timeout=600)
+    assert out.returncode == 0, out.stderr
+    got = {}
+    for source in ('prefer-ebird', 'tiered'):
+        run('-m', 'pipeline.gbif_targets', f'{tmp_path}/map', f'{tmp_path}/species.csv', f'{tmp_path}/{source}',
+            '--bird-source', source, '--min-ebird', '2', '--threads', '1', '--mem', '1GB')
+        e = pd.read_parquet(f'{tmp_path}/{source}/effort_res5.parquet')
+        sp = pd.read_parquet(f'{tmp_path}/{source}/species_res5.parquet')
+        got[source] = (int(e[e.grp == 'Aves'].n.sum()), int(sp[sp.birdnet_id == 'BN00002'].k.sum()))
+    assert got['prefer-ebird'] == (6, 6)  # eBird too thin: every dataset
+    assert got['tiered'] == (3, 3)        # eBird + atlas lists; the incidental days are left out
+
+
 def test_species_matched_by_reported_name(tmp_path):
     """Lumped GBIF keys are split by place, genus changes follow the reported name, and subspecies
     raised to species take their records and the binomial records around them, also where only
