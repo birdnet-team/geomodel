@@ -15,15 +15,15 @@ python package.py runs/student/student.pt taxonomy.csv data/ubiquitous.csv relea
     --name BirdNET+_Geomodel_V4.0_Global_17K
 ```
 
-The defaults of all three scripts are the release recipe: teacher c = 15 and six
+The defaults of all three scripts are the release recipe: teacher c = 40 and twelve
 epochs; student network scale 1.1, FiLM width 64, bottleneck 272, 16 coordinate
 harmonics, range envelope 4°, the ocean rule and the profiles in `data/ubiquitous.csv`,
 150,000 steps; score curve with slope 2.5 and anchor 0.3 % (0.1 % for non-birds). The release model
-uses a training file built with naturalist effort (`pipeline.gbif_targets --effort
-naturalist`, [GBIF records](../pipeline/gbif.md#effort)); the separate non-bird anchor
+uses a training file built with the defaults of `pipeline.gbif_targets`: naturalist
+effort and the tiered bird source ([GBIF records](../pipeline/gbif.md#effort)); the separate non-bird anchor
 is described in [Scores](scores.md#a-separate-anchor-for-non-birds).
 
-On one RTX 4090 the teacher takes about 25 minutes and the student about 35; the
+On one RTX 4090 the teacher takes about 55 minutes and the student about 35; the
 benchmark evaluation at the end of each adds about ten minutes on the CPU. The
 training file is held in memory (about 2 GB for the full data plus 3-4 GB during
 batching).
@@ -55,26 +55,29 @@ $$
 
 Binary cross-entropy against a rate is the binomial log-likelihood per observer-day,
 so the sigmoid of the output learns the rate itself. The weight saturates: a row
-backed by one observer-day counts little, a row with 15 observer-days half, one with
-135 nine tenths, and a cell with fifty thousand observer-days does not outweigh a
-thousand cells with a few hundred (`--c 15`). Species of the other group
+backed by one observer-day counts little, a row with 40 observer-days half, one with
+360 nine tenths, and a cell with fifty thousand observer-days does not outweigh a
+thousand cells with a few hundred (`--c 40`). Species of the other group
 are masked out.
 
-A larger c favors well-observed places. Mean teacher GeoScore over two seeds is 77.0
-at c = 5, 77.2 at c = 15 and 78.2 at c = 40 (one seed at c = 100: 77.8), but the
-students gain the same from c = 15 and c = 40: 76.7, against 76.0 from c = 5
-teachers. In [held-out years](../evaluation/held_out_years.md), a larger c ranks
-species slightly better in well-observed rows and slightly worse in sparse ones:
-bird top-10 capture in rows with one to three observer-days is 0.373, 0.366 and
-0.360 at c = 5, 15 and 40, while recall of regular species does not change. c = 15
-keeps the student's gain at half the cost in sparse places. Off-season leak and
-false rejections in the [filter study](../evaluation/filter_study.md) did not
-change with c.
+A larger c favors well-observed places. With six epochs, the teacher scores 80.8 on
+the [benchmark](../evaluation/benchmark.md) at c = 15 and 81.2 at c = 40, its
+student 79.6 and 80.2. In [held-out years](../evaluation/held_out_years.md), a larger
+c ranks species slightly better in well-observed rows and slightly worse in sparse
+ones: bird top-10 capture in rows with one to three observer-days is 0.373, 0.366
+and 0.360 at c = 5, 15 and 40, while recall of regular species does not change.
+Off-season leak and false rejections in the [filter study](../evaluation/filter_study.md)
+did not change with c.
 
 ### Optimization
 
 AdamW (learning rate 1e-3, weight decay 1e-4), one-cycle schedule, batches of 1,024
-rows, gradient clipping at 5, six epochs. The model after the last epoch is kept.
+rows, gradient clipping at 5, twelve epochs. The model after the last epoch is kept.
+A teacher stopped after six epochs is still improving: with twelve, its student scores
+80.3 instead of 79.6 on the benchmark. Twelve epochs, c = 40 and the tiered bird
+source together give 80.7, and the student hides fewer regular species below 0.1 in
+well-observed places (0.48 % instead of 0.60 % of regular species-cell-weeks), at the
+same filter study result.
 Validation loss is lowest around the peak learning rate (epoch 1-2), but a teacher kept
 there spreads species into well-surveyed cells without records, and its student shows
 them: on the benchmark, a student of the last epoch has 8,262 instead of 15,843 entries
@@ -156,14 +159,16 @@ that way next to the float32 result. The difference in GeoScore is a few tenths.
 
 | script | option | what it does |
 |---|---|---|
-| `train_teacher.py` | `--c` | effort at which a row has half weight (release: 15; see [Data and loss](#data-and-loss)) |
+| `train_teacher.py` | `--c` | effort at which a row has half weight (release: 40; see [Data and loss](#data-and-loss)) |
+| | `--epochs 6` | half the training time |
 | | `--patience N` | keep the epoch with the lowest validation loss, stop N epochs after it |
 | | `--week-harmonics`, `--coord-harmonics`, `--scale` | network shape |
 | `distill.py` | `--envelope 0` | no range envelope |
 | | `--no-ocean` | no ocean rule |
 | | `--scale`, `--film`, `--bottleneck`, `--coord-harmonics` | network shape and size |
 | `package.py` | `--nonbird-f0 0.003` | one anchor for all species |
-| `pipeline.gbif_targets` | `--effort group` | non-bird effort from the species' own group |
+| `pipeline.gbif_targets` | `--bird-source prefer-ebird` | birds from eBird or all datasets, without the list-like middle step |
+| | `--effort group` | non-bird effort from the species' own group |
 | | `--effort modeled` | non-bird effort from observer-days with a modeled species |
 | | `--half-life` | recency weighting (large value = none) |
 

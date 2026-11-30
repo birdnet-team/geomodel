@@ -58,7 +58,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument('--habitat-climate', action='store_true',
                    help="give the habitat input the week's temperature and precipitation (from the monthly columns)")
     # optimization
-    p.add_argument('--epochs', type=int, default=6)
+    p.add_argument('--epochs', type=int, default=12)
     p.add_argument('--batch-size', type=int, default=1024)
     p.add_argument('--lr', type=float, default=1e-3)
     p.add_argument('--weight-decay', type=float, default=1e-4)
@@ -67,7 +67,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument('--limit', type=int, default=0, help='use only this many training rows (smoke tests)')
     p.add_argument('--seed', type=int, default=0)
     p.add_argument('--device', default='cuda')
-    p.add_argument('--c', type=float, default=15.0, help='effort at which a row has half weight (model/loss.py)')
+    p.add_argument('--c', type=float, default=40.0, help='effort at which a row has half weight (model/loss.py)')
     # evaluation
     p.add_argument('--benchmark', help='eBird benchmark prefix (pipeline.ebird)')
     p.add_argument('--habitat-table', help='habitat table, for habitat features at benchmark cells')
