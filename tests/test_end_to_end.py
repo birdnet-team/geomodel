@@ -65,7 +65,7 @@ def work(tmp_path_factory):
     taxonomy.append(dict(birdnet_id='BN22686', scientific_name='Homo sapiens', common_name='Human',
                          taxon_group='Mammalia', record_type='species', ebird_code='', gbif_id=''))
     pd.DataFrame(taxonomy).to_csv(d / 'taxonomy.csv', index=False)
-    (d / 'ubiquitous.csv').write_text('birdnet_id,name,kind\nBN22686,Human,human\n')
+    (d / 'ubiquitous.csv').write_text('birdnet_id,name,kind,floor,top,full_at,city_loss\nBN22686,Human,human,0.30,0.50,100,0\n')
 
     cells = sorted({c for la, lo in [(50.8, 12.9), (-1.3, 36.8)] for c in h3.grid_disk(h3.latlng_to_cell(la, lo, 5), 8)})
     habitat = pd.DataFrame({'h3': cells, 'bio01': rng.normal(10, 5, len(cells)), 'bio12': rng.normal(800, 100, len(cells)),

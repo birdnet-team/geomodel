@@ -19,23 +19,28 @@ $$
 \text{logit}(\text{score}) = \text{logit}(a) + s \cdot (\log_{10} r - \log_{10} f_0)
 $$
 
-with $f_0 = 0.003$, $a = 0.1$ and $s = 3$. A species reported on 0.3 % of checklists
-scores 0.1, and every factor of ten in rate moves the score by three logit units.
+with $f_0 = 0.003$, $a = 0.1$ and $s = 2.5$. A species reported on 0.3 % of checklists
+scores 0.1, and every factor of ten in rate moves the score by 2.5 logit units.
 
 | encounter rate | score |
 |---|---|
-| 0.0001 (1 in 10,000) | 0.001 |
+| 0.0001 (1 in 10,000) | 0.003 |
 | 0.001 | 0.03 |
 | 0.003 | 0.10 |
-| 0.01 | 0.35 |
-| 0.03 | 0.69 |
-| 0.1 | 0.91 |
-| 0.3 | 0.98 |
+| 0.01 | 0.29 |
+| 0.03 | 0.58 |
+| 0.1 | 0.83 |
+| 0.3 | 0.94 |
+| 1 | 0.98 |
 
-Species seen on one checklist in a hundred sit in the middle of the range, species
-seen on every third checklist at the top, and the long tail of rare visitors well
-below the line. The curve is stored in the release checkpoint (`score_curve`) and
-applied in the exported graph, so every format returns the same scores.
+Species seen on one checklist in fifty sit in the middle of the range, species seen
+on every third checklist near 0.95, and the long tail of rare visitors well below the
+line. The slope decides how the common species spread over the top of the range. With
+$s = 3$, every species on more than 15 % of checklists would score 0.95 or more: on
+the eBird benchmark, species that eBird has on 5-10 % of checklists would reach 0.95
+in 16 % of their cell-weeks, against 0.6 % with $s = 2.5$. Decisions at the 0.1 line
+are the same for any slope, since the anchor fixes which rate maps to 0.1. The curve is stored in the release checkpoint (`score_curve`) and applied
+in the exported graph, so every format returns the same scores.
 `model.io.rate_to_score` and `score_to_rate` convert between the two in Python.
 
 ### A separate anchor for non-birds
@@ -62,19 +67,33 @@ sounds.
 The apps use the human class to recognize speech: if someone holds a phone, there is
 a human. Domestic animals can turn up wherever people live. Neither follows from
 observation records. Both are listed in `data/ubiquitous.csv` and handled with
-floors and caps:
+floors and caps. Each species has its own profile over population density (columns of the file):
 
-| | during training (student targets) | in the release |
-|---|---|---|
-| human | at least 0.30, up to 0.50 where many people live | floor 0.30 |
-| domestic animals | at least 0.25, up to 0.50 where many people live | floor 0.25, cap 0.50 |
+| column | meaning |
+|---|---|
+| `floor` | score on empty land |
+| `top` | score where the species reaches its full level |
+| `full_at` | people per km² at which `top` is reached (log scale); 20 % built-up area counts as full |
+| `city_loss` | score lost from 1,000 to 10,000 people per km² |
 
-"Many people" means about 100 inhabitants per km² or 20 % built-up area
+| | floor | top | full at | city loss |
+|---|---|---|---|---|
+| human | 0.30 | 0.50 | 100 | 0 |
+| dog, cat | 0.255-0.26 | 0.49-0.50 | 100-150 | 0 |
+| chicken (Red Junglefowl), honey bee | 0.245-0.25 | 0.47-0.48 | 50-80 | 0.04 |
+| cattle, goat, horse, sheep | 0.23-0.24 | 0.42-0.46 | 30-50 | 0.08-0.10 |
+| Brown Rat, Black Rat | 0.215-0.22 | 0.41-0.45 | 500 | 0 |
+
+Livestock reaches its level in farmland and thins out in dense cities; rats need towns.
+The levels differ by about 0.01 between species, so in a town they sit at
+separate values, not at one shared cap.
+
+During training, the student's targets are raised to the profile
 ([population](../pipeline/earthengine.md#population)). The exported model only sees
-coordinates and week, so the release keeps the constant part of the floor. The
-student learns the population-dependent part. Domestic animals are capped at 0.5 so
-that they pass everywhere without topping a list. Species in the file without
-any records (the domestic dog) are added as outputs.
+coordinates and week, so the release keeps `floor` as a constant floor and the
+student learns the population-dependent part. Domestic animals are capped at their
+`top`, so that they pass everywhere without topping a list. Species in the file
+without any records (the domestic dog) are added as outputs.
 
 ## Choosing a threshold
 

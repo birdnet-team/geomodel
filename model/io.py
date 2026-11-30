@@ -16,7 +16,7 @@ with the score curve, which is what apps threshold::
     logit(score) = logit(anchor) + steepness * (log10(rate) - log10(f0))
 
 With the defaults, a species reported on 0.3 % of checklists scores 0.1, and every
-factor of ten in rate moves the score by three logit units.
+factor of ten in rate moves the score by 2.5 logit units.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ import torch.nn as nn
 
 from model.model import BirdNETGeoModel, create_model
 
-DEFAULT_CURVE = dict(f0=0.003, steepness=3.0, anchor=0.1)
+DEFAULT_CURVE = dict(f0=0.003, steepness=2.5, anchor=0.1)
 
 
 def _sigmoid(z: np.ndarray) -> np.ndarray:

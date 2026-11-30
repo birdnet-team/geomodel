@@ -22,8 +22,9 @@ Three options change the teacher's targets:
   from any of its records, so the teacher's habitat matching cannot put a species
   on another continent with a similar climate.
 * ``--ubiquitous``: humans and domestic animals get a minimum score that grows with
-  population density and built-up area (humans 0.30-0.50, domestic animals
-  0.25-0.50), whether or not the training data have them. Species listed there
+  population density and built-up area, each species on its own profile from the
+  file (humans 0.30-0.50, domestic animals 0.22-0.50), whether or not the training
+  data have them. Species listed there
   without data (e.g. the domestic dog) are added as outputs.
 * the ocean rule (on unless ``--no-ocean``): open-ocean cells and the land of
   Antarctica (which has no habitat data) join the pool, and there only marine
@@ -43,7 +44,6 @@ Writes ``OUT_DIR/TAG.pt`` and ``OUT_DIR/TAG.json``.
 from __future__ import annotations
 
 import argparse
-import csv
 import json
 import os
 import time
@@ -57,6 +57,7 @@ from model.io import DEFAULT_CURVE, curve_terms, load as load_checkpoint
 from model.model import create_model
 from training.data import TrainingData
 from training.ocean import ANTARCTIC, antarctic_cells, marine_species, ocean_cells, open_ocean
+from training.ubiquitous import load_ubiquitous, profile_scores
 
 
 def parse_args(argv=None) -> argparse.Namespace:
@@ -167,17 +168,17 @@ def rate_of_score(score: torch.Tensor, curve: dict = DEFAULT_CURVE) -> torch.Ten
     return torch.exp((torch.logit(score) - offset) / gain)
 
 
-def human_presence(population_path: str, cells_hex: list[str]) -> np.ndarray:
-    """0 on empty land .. 1 from about 100 people per km² or 20 % built-up area."""
+def floor_targets(population_path: str, cells_hex: list[str], rows: list[dict]) -> np.ndarray:
+    """Floor score of each listed species (columns) in each pool cell, from its profile (``training.ubiquitous``)."""
     import pandas as pd
 
     table = pd.read_parquet(population_path)
     index = {h: i for i, h in enumerate(table.h3)}
     values = table[['pop_density', 'built']].to_numpy(np.float32)
     out = np.zeros((len(cells_hex), 2), np.float32)
-    rows = np.array([index.get(h, -1) for h in cells_hex])
-    out[rows >= 0] = values[rows[rows >= 0]]
-    return np.clip(np.maximum(np.log10(1 + out[:, 0]) / 2, out[:, 1] * 5), 0, 1)
+    rows_ = np.array([index.get(h, -1) for h in cells_hex])
+    out[rows_ >= 0] = values[rows_[rows_ >= 0]]
+    return profile_scores(rows, out[:, 0], out[:, 1])
 
 
 def main(argv=None) -> None:
@@ -253,19 +254,18 @@ def main(argv=None) -> None:
         print(f'envelope {args.envelope}°: {envelope.float().mean().item() * 100:.1f} % of (species, bin) inside', flush=True)
 
     species, codes = list(data.species), list(data.codes)
-    floors = []  # (output index, base score, extra score at full human presence)
+    floor_cols, floor_rates = [], None
     if args.ubiquitous:
-        listed = [r for r in csv.DictReader(open(args.ubiquitous, encoding='utf-8')) if r['kind'] in ('human', 'domestic')]
+        listed = load_ubiquitous(args.ubiquitous)
         for r in listed:
             if r['birdnet_id'] not in species:  # always an output, even without records
                 species.append(r['birdnet_id'])
                 codes.append('')
         index = {b: i for i, b in enumerate(species)}
-        floors = [(index[r['birdnet_id']], 0.30, 0.20) if r['kind'] == 'human' else (index[r['birdnet_id']], 0.25, 0.25)
-                  for r in listed]
+        floor_cols = [index[r['birdnet_id']] for r in listed]
         if not args.population:
             raise SystemExit('--ubiquitous needs --population')
-        presence = torch.from_numpy(human_presence(args.population, pool_hex)).to(device)
+        floor_rates = rate_of_score(torch.from_numpy(floor_targets(args.population, pool_hex, listed)).to(device))
         print('always in:', ', '.join(f"{r['name']} ({r['kind']})" for r in listed), flush=True)
     n_extra = len(species) - data.n_species
 
@@ -293,8 +293,8 @@ def main(argv=None) -> None:
                 target = torch.where(sea[i][:, None] & ~marine[None], torch.zeros_like(target), target)
             if n_extra:
                 target = torch.cat([target, torch.zeros(len(target), n_extra, device=device)], 1)
-            for j, base, extra in floors:
-                target[:, j] = torch.maximum(target[:, j], rate_of_score(base + extra * presence[i]))
+            if floor_cols:
+                target[:, floor_cols] = torch.maximum(target[:, floor_cols], floor_rates[i])
         out = student(pool_lat[i], pool_lng[i], week, return_env=False)
         loss = F.binary_cross_entropy_with_logits(out['species_logits'], target, reduction='none').sum(1).mean()
         opt.zero_grad(set_to_none=True)
