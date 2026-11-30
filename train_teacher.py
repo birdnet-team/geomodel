@@ -38,7 +38,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 
-from model.io import embedding_width, habitat_embedding, habitat_mlp
+from model.io import climate_columns, embedding_width, habitat_embedding, habitat_mlp
 from model.loss import EncounterLoss
 from model.model import create_model
 from training.data import TEST, TRAIN, VALIDATION, TrainingData
@@ -55,6 +55,8 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument('--week-harmonics', type=int, default=8)
     p.add_argument('--habitat-week-harmonics', type=int, default=0,
                    help='give the habitat input the week (harmonics; 0 = habitat does not change over the year)')
+    p.add_argument('--habitat-climate', action='store_true',
+                   help="give the habitat input the week's temperature and precipitation (from the monthly columns)")
     # optimization
     p.add_argument('--epochs', type=int, default=6)
     p.add_argument('--batch-size', type=int, default=1024)
@@ -77,11 +79,11 @@ def parse_args(argv=None) -> argparse.Namespace:
 class Teacher(nn.Module):
     """Encoder + species head of the geomodel, plus a habitat MLP added to the embedding."""
 
-    def __init__(self, n_species: int, n_features: int, args: argparse.Namespace):
+    def __init__(self, n_species: int, n_features: int, args: argparse.Namespace, climate: dict | None = None):
         super().__init__()
         self.net = create_model(n_species=n_species, n_env_features=1, model_scale=args.scale,
                                 coord_harmonics=args.coord_harmonics, week_harmonics=args.week_harmonics)
-        self.env = habitat_mlp(n_features, embedding_width(self.net), args.habitat_week_harmonics)
+        self.env = habitat_mlp(n_features, embedding_width(self.net), args.habitat_week_harmonics, climate)
 
     def forward(self, lat, lng, week, features):
         return self.net.species_head(self.net.encoder(lat, lng, week) + habitat_embedding(self.env, features, week))
@@ -172,7 +174,9 @@ def main(argv=None) -> None:
 
     if not len(val):
         print('note: no validation rows (all cells in training blocks); keeping the last epoch', flush=True)
-    model = Teacher(data.n_species, data.n_features, args).to(device)
+    climate = (climate_columns(data.feature_names, data.feature_mean, data.feature_std)
+               if args.habitat_climate else None)
+    model = Teacher(data.n_species, data.n_features, args, climate).to(device)
     nn.init.constant_([m for m in model.net.species_head.modules() if isinstance(m, nn.Linear)][-1].bias, -5.0)
     loss_fn = EncounterLoss(c=args.c)
 
