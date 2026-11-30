@@ -154,6 +154,10 @@ def main(argv=None) -> None:
             print(f'{n} cells within {args.holdout_km:.0f} km of a benchmark cell held out', flush=True)
         data.merge_test_into_train()
 
+    if args.patience <= 0:
+        # the last epoch is kept, so the validation blocks are not needed for model choice; without
+        # them a tenth of the world (whole H3 resolution-2 blocks) would never be seen in training
+        data.merge_validation_into_train()
     train = data.rows(TRAIN, args.min_n)
     if args.limit:
         train = rng.choice(train, args.limit, replace=False)

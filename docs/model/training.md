@@ -79,7 +79,12 @@ Validation loss is lowest around the peak learning rate (epoch 1-2), but a teach
 there spreads species into well-surveyed cells without records, and its student shows
 them: on the benchmark, a student of the last epoch has 8,262 instead of 15,843 entries
 scored >= 0.5 in cells where eBird has no record all year, at about the same rate of
-hidden regular species (0.66 % instead of 0.62 %). The output bias
+hidden regular species (0.66 % instead of 0.62 %). Since no epoch is chosen by
+validation loss, the validation blocks join the training data (with `--patience`, they
+stay out). Otherwise a tenth of the world, in blocks of about 86,000 km², would be
+predicted from habitat alone: well-surveyed places such as Fraser's Hill in Malaysia or
+the Hula Valley in Israel lost species recorded on more than half of their checklists.
+The output bias
 starts at -5 (rate 0.007), since most species are absent from most rows.
 
 ### Evaluation

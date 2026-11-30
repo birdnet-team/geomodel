@@ -71,6 +71,10 @@ class TrainingData:
         """Use the test blocks for training (when an external benchmark replaces them)."""
         self.row_split[self.row_split == TEST] = TRAIN
 
+    def merge_validation_into_train(self) -> None:
+        """Use the validation blocks for training (when no epoch is chosen by validation loss)."""
+        self.row_split[self.row_split == VALIDATION] = TRAIN
+
     def rows(self, split: int, min_n: float = 1.0) -> np.ndarray:
         return np.flatnonzero((self.row_split == split) & (self.row_n >= min_n))
 

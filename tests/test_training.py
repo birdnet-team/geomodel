@@ -3,7 +3,7 @@ import torch
 
 from distill import envelope_mask, fill_gaps, quantize_weights
 from model.model import create_model
-from training.data import HELD_OUT, TRAIN, TrainingData
+from training.data import HELD_OUT, TRAIN, VALIDATION, TrainingData
 from training.ocean import antarctic_cells, marine_species, open_ocean
 from training.ubiquitous import load_ubiquitous, profile_scores
 
@@ -19,6 +19,13 @@ def test_training_data_batch(tiny_training_file):
     assert b['mask'][0].tolist() == [1, 1, 1, 0, 0]
     assert b['mask'][3].tolist() == [0, 0, 0, 1, 1]
     assert b['features'].shape == (5, 4)
+
+
+def test_validation_blocks_can_join_training(tiny_training_file):
+    data = TrainingData(str(tiny_training_file))
+    data.row_split[:2] = VALIDATION
+    data.merge_validation_into_train()
+    assert not (data.row_split == VALIDATION).any() and (data.row_split[:2] == TRAIN).all()
 
 
 def test_hold_out_near(tiny_training_file):
