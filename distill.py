@@ -53,7 +53,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from model.io import DEFAULT_CURVE, curve_terms, load as load_checkpoint
+from model.io import DEFAULT_CURVE, curve_terms, habitat_embedding, load as load_checkpoint
 from model.model import create_model
 from training.data import TrainingData
 from training.ocean import ANTARCTIC, antarctic_cells, marine_species, ocean_cells, open_ocean
@@ -287,7 +287,8 @@ def main(argv=None) -> None:
         i = torch.from_numpy(rng.integers(0, n_pool, args.batch_size)).to(device)
         week = torch.from_numpy(rng.integers(1, 49, args.batch_size).astype(np.float32)).to(device)
         with torch.no_grad():
-            target = torch.sigmoid(net.species_head(net.encoder(pool_lat[i], pool_lng[i], week) + env(pool_feat[i])))
+            target = torch.sigmoid(net.species_head(net.encoder(pool_lat[i], pool_lng[i], week)
+                                                    + habitat_embedding(env, pool_feat[i], week)))
             if envelope is not None:
                 target = target * envelope[:, lat_bin[i], lng_bin[i]].T
             if sea is not None:

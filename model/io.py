@@ -72,10 +72,34 @@ def score_to_rate(score: np.ndarray, curve: dict = DEFAULT_CURVE) -> np.ndarray:
 # Building networks
 # ---------------------------------------------------------------------------
 
-def habitat_mlp(n_features: int, width: int) -> nn.Sequential:
-    """The teacher's habitat input: features -> an embedding added to the encoder output."""
-    return nn.Sequential(nn.Linear(n_features, width), nn.GELU(), nn.Linear(width, width), nn.GELU(),
-                         nn.Linear(width, width))
+def habitat_mlp(n_features: int, width: int, week_harmonics: int = 0) -> nn.Sequential:
+    """The teacher's habitat input: features -> an embedding added to the encoder output.
+
+    With ``week_harmonics`` > 0 the week's circular encoding joins the features, so the
+    habitat embedding can change over the year (``HabitatSeason``).
+    """
+    layers = (nn.Linear(n_features + 2 * week_harmonics, width), nn.GELU(), nn.Linear(width, width), nn.GELU(),
+              nn.Linear(width, width))
+    return HabitatSeason(week_harmonics, *layers) if week_harmonics else nn.Sequential(*layers)
+
+
+class HabitatSeason(nn.Sequential):
+    """Habitat MLP whose input also carries the week (sine and cosine of 1..k turns per year)."""
+
+    def __init__(self, week_harmonics: int, *layers: nn.Module):
+        super().__init__(*layers)
+        self.week_harmonics = week_harmonics
+
+    def forward(self, features: torch.Tensor, week: torch.Tensor) -> torch.Tensor:
+        angle = 2 * math.pi * (week.float() - 1) / 48
+        k = torch.arange(1, self.week_harmonics + 1, device=features.device, dtype=features.dtype)
+        a = angle[:, None] * k[None]
+        return super().forward(torch.cat([features, torch.sin(a), torch.cos(a)], 1))
+
+
+def habitat_embedding(env: nn.Module, features: torch.Tensor, week: torch.Tensor) -> torch.Tensor:
+    """The habitat term of a teacher, with or without the week."""
+    return env(features, week) if isinstance(env, HabitatSeason) else env(features)
 
 
 def embedding_width(model: BirdNETGeoModel) -> int:
@@ -143,7 +167,7 @@ class Predictor:
             if features is None:
                 raise ValueError('a teacher needs habitat features')
             x = np.clip((features - self.feature_mean) / self.feature_std, -6, 6).astype(np.float32)
-            h = self.model.encoder(lat_t, lng_t, week_t) + self.env(torch.from_numpy(x))
+            h = self.model.encoder(lat_t, lng_t, week_t) + habitat_embedding(self.env, torch.from_numpy(x), week_t)
             return self.model.species_head(h).numpy()
         return self.model(lat_t, lng_t, week_t, return_env=False)['species_logits'].numpy()
 
@@ -231,7 +255,7 @@ def load(path: str, data_file: str | None = None) -> Predictor:
             if data_file is None:
                 raise ValueError(f'{path} has no habitat statistics; pass the training file')
             mean, std = feature_stats(np.load(data_file, allow_pickle=False))
-        env = habitat_mlp(len(mean), embedding_width(model))
+        env = habitat_mlp(len(mean), embedding_width(model), args.get('habitat_week_harmonics', 0))
         env.load_state_dict(ckpt['env'])
         return Predictor('teacher', model.eval(), species, env=env.eval(),
                          feature_mean=np.asarray(mean, np.float32), feature_std=np.asarray(std, np.float32),

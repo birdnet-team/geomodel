@@ -38,7 +38,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 
-from model.io import embedding_width, habitat_mlp
+from model.io import embedding_width, habitat_embedding, habitat_mlp
 from model.loss import EncounterLoss
 from model.model import create_model
 from training.data import TEST, TRAIN, VALIDATION, TrainingData
@@ -53,6 +53,8 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument('--scale', type=float, default=1.0, help='model size (1.0: 512-wide, 4 blocks)')
     p.add_argument('--coord-harmonics', type=int, default=8)
     p.add_argument('--week-harmonics', type=int, default=8)
+    p.add_argument('--habitat-week-harmonics', type=int, default=0,
+                   help='give the habitat input the week (harmonics; 0 = habitat does not change over the year)')
     # optimization
     p.add_argument('--epochs', type=int, default=6)
     p.add_argument('--batch-size', type=int, default=1024)
@@ -79,10 +81,10 @@ class Teacher(nn.Module):
         super().__init__()
         self.net = create_model(n_species=n_species, n_env_features=1, model_scale=args.scale,
                                 coord_harmonics=args.coord_harmonics, week_harmonics=args.week_harmonics)
-        self.env = habitat_mlp(n_features, embedding_width(self.net))
+        self.env = habitat_mlp(n_features, embedding_width(self.net), args.habitat_week_harmonics)
 
     def forward(self, lat, lng, week, features):
-        return self.net.species_head(self.net.encoder(lat, lng, week) + self.env(features))
+        return self.net.species_head(self.net.encoder(lat, lng, week) + habitat_embedding(self.env, features, week))
 
 
 def group_report(model: Teacher, data: TrainingData, rows: np.ndarray, train_rows: np.ndarray,
