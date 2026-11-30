@@ -72,10 +72,75 @@ def score_to_rate(score: np.ndarray, curve: dict = DEFAULT_CURVE) -> np.ndarray:
 # Building networks
 # ---------------------------------------------------------------------------
 
-def habitat_mlp(n_features: int, width: int) -> nn.Sequential:
-    """The teacher's habitat input: features -> an embedding added to the encoder output."""
-    return nn.Sequential(nn.Linear(n_features, width), nn.GELU(), nn.Linear(width, width), nn.GELU(),
-                         nn.Linear(width, width))
+def habitat_mlp(n_features: int, width: int, week_harmonics: int = 0, climate: dict | None = None) -> nn.Sequential:
+    """The teacher's habitat input: features -> an embedding added to the encoder output.
+
+    With ``week_harmonics`` > 0 the week's circular encoding joins the features, and with
+    ``climate`` (column indices of the twelve monthly mean temperatures and precipitation
+    sums, with the feature normalization) the temperature and precipitation of the week and
+    their trend join as well, so the habitat embedding can change over the year
+    (``HabitatSeason``).
+    """
+    extra = 2 * week_harmonics + (4 if climate else 0)
+    layers = (nn.Linear(n_features + extra, width), nn.GELU(), nn.Linear(width, width), nn.GELU(),
+              nn.Linear(width, width))
+    return HabitatSeason(week_harmonics, climate, *layers) if extra else nn.Sequential(*layers)
+
+
+class HabitatSeason(nn.Sequential):
+    """Habitat MLP whose input also carries the week and, optionally, the week's climate."""
+
+    def __init__(self, week_harmonics: int, climate: dict | None, *layers: nn.Module):
+        super().__init__(*layers)
+        self.week_harmonics = week_harmonics
+        self.climate = climate is not None
+        if self.climate:
+            for key in ('tavg', 'prec'):
+                self.register_buffer(f'{key}_idx', torch.as_tensor(climate[f'{key}_idx'], dtype=torch.long))
+            self.register_buffer('feat_mean', torch.as_tensor(climate['mean'], dtype=torch.float32))
+            self.register_buffer('feat_std', torch.as_tensor(climate['std'], dtype=torch.float32))
+
+    def _week_climate(self, features: torch.Tensor, week: torch.Tensor) -> torch.Tensor:
+        """Temperature and log precipitation of the week (between month centers) and their change per month."""
+        pos = (week.float() - 2.5) / 4  # month m (0-based) covers weeks 4m+1..4m+4, center 4m+2.5
+        i0 = torch.floor(pos).long() % 12
+        i1 = (i0 + 1) % 12
+        frac = (pos - torch.floor(pos))[:, None]
+        out = []
+        for key in ('tavg', 'prec'):
+            idx = getattr(self, f'{key}_idx')
+            raw = features[:, idx] * self.feat_std[idx] + self.feat_mean[idx]  # (batch, 12)
+            # fixed scales from the feature normalization (not from the batch)
+            if key == 'prec':
+                raw = torch.log1p(raw.clamp(min=0))
+                mu, sd = torch.log1p(self.feat_mean[idx].mean().clamp(min=0)), 1.0
+            else:
+                mu, sd = self.feat_mean[idx].mean(), self.feat_std[idx].pow(2).mean().sqrt().clamp(min=1e-6)
+            x0, x1 = raw.gather(1, i0[:, None]), raw.gather(1, i1[:, None])
+            out += [((1 - frac) * x0 + frac * x1 - mu) / sd, (x1 - x0) / sd]
+        return torch.cat(out, 1)
+
+    def forward(self, features: torch.Tensor, week: torch.Tensor) -> torch.Tensor:
+        parts = [features]
+        if self.week_harmonics:
+            angle = 2 * math.pi * (week.float() - 1) / 48
+            k = torch.arange(1, self.week_harmonics + 1, device=features.device, dtype=features.dtype)
+            parts += [torch.sin(angle[:, None] * k[None]), torch.cos(angle[:, None] * k[None])]
+        if self.climate:
+            parts.append(self._week_climate(features, week))
+        return super().forward(torch.cat(parts, 1))
+
+
+def climate_columns(feature_names: list[str], mean, std) -> dict:
+    """Indices of tavg_01..12 and prec_01..12 among the habitat features, for ``habitat_mlp(climate=...)``."""
+    pos = {n: i for i, n in enumerate(feature_names)}
+    return dict(tavg_idx=[pos[f'tavg_{m:02d}'] for m in range(1, 13)], prec_idx=[pos[f'prec_{m:02d}'] for m in range(1, 13)],
+                mean=np.asarray(mean, np.float32), std=np.asarray(std, np.float32))
+
+
+def habitat_embedding(env: nn.Module, features: torch.Tensor, week: torch.Tensor) -> torch.Tensor:
+    """The habitat term of a teacher, with or without the week."""
+    return env(features, week) if isinstance(env, HabitatSeason) else env(features)
 
 
 def embedding_width(model: BirdNETGeoModel) -> int:
@@ -143,7 +208,7 @@ class Predictor:
             if features is None:
                 raise ValueError('a teacher needs habitat features')
             x = np.clip((features - self.feature_mean) / self.feature_std, -6, 6).astype(np.float32)
-            h = self.model.encoder(lat_t, lng_t, week_t) + self.env(torch.from_numpy(x))
+            h = self.model.encoder(lat_t, lng_t, week_t) + habitat_embedding(self.env, torch.from_numpy(x), week_t)
             return self.model.species_head(h).numpy()
         return self.model(lat_t, lng_t, week_t, return_env=False)['species_logits'].numpy()
 
@@ -231,7 +296,10 @@ def load(path: str, data_file: str | None = None) -> Predictor:
             if data_file is None:
                 raise ValueError(f'{path} has no habitat statistics; pass the training file')
             mean, std = feature_stats(np.load(data_file, allow_pickle=False))
-        env = habitat_mlp(len(mean), embedding_width(model))
+        climate = None
+        if args.get('habitat_climate'):  # placeholders; the buffers come with the state dict
+            climate = dict(tavg_idx=[0] * 12, prec_idx=[0] * 12, mean=np.zeros(len(mean)), std=np.ones(len(mean)))
+        env = habitat_mlp(len(mean), embedding_width(model), args.get('habitat_week_harmonics', 0), climate)
         env.load_state_dict(ckpt['env'])
         return Predictor('teacher', model.eval(), species, env=env.eval(),
                          feature_mean=np.asarray(mean, np.float32), feature_std=np.asarray(std, np.float32),

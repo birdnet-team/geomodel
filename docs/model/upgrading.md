@@ -1,6 +1,6 @@
 # Upgrading from V3
 
-This page is for apps and libraries that use the V3 geomodel (V3.0.x releases). The
+This page is for software that uses the V3 geomodel (V3.0.x releases). The
 input is the same in V4. The meaning of the outputs and their labels change.
 
 ## What stays
@@ -41,25 +41,24 @@ A V3 output was close to 1 wherever a species had been recorded at all,
 including a single old vagrant record. A V4 score follows how often the species is
 encountered ([Scores](scores.md)): common species near 1, regular ones in the
 middle, rare visitors near 0. Lists filtered at the same line are therefore shorter
-where many people record. On the eBird benchmark, at 0.1, the V4.0 candidate passes
-213-233 bird species per cell and week in well-observed cells against 295-304 for
-V3.0.4, and 212 against 239 in thinly observed ones, while keeping 98 % of the
+where many people record. On the eBird benchmark, at 0.1, V4.0 passes
+211-232 bird species per cell and week in well-observed cells against 295-304 for
+V3.0.4, and 211 against 239 in thinly observed ones, while keeping 98 % of the
 regular species (V3.0.4: 97-99 %). Rare visitors in well-observed cells pass in
-48-70 % of the cell-weeks where eBird has them, against 81-90 % for V3.0.4.
-(Numbers for the V4.0 candidate; they will be updated for the final release.)
+47-69 % of the cell-weeks where eBird has them, against 81-90 % for V3.0.4.
 
 ### Threshold
 
-V3 apps used lines around 0.1-0.15 on V3 outputs. For V4, the recommended line is
-0.1, which corresponds to a species reported on about 0.3 % of checklists. On the 2025 app
-study, V4 at 0.1 rejects slightly fewer confident detections than V3 at 0.1 and
-removes as many unlikely ones ([App filter study](../evaluation/filter_study.md)).
+V3 outputs were used with lines around 0.1-0.15. For V4, the recommended line is
+0.1, which corresponds to a species reported on about 0.3 % of eBird checklists. In
+the [filter study](../evaluation/filter_study.md) on 2025 detections, V4 at 0.1 rejects
+slightly fewer confident detections than V3 at 0.1 and removes as many unlikely ones.
 
 ### Humans and domestic animals
 
 In V4, humans and domestic animals no longer depend on records. Humans always pass
-(their score never drops below 0.30), so apps that use the human class for speech
-detection can rely on it anywhere, including at sea ([Scores](scores.md#humans-and-domestic-animals)).
+(their score never drops below 0.30), so speech detection with the human class
+can rely on it anywhere, including at sea ([Scores](scores.md#humans-and-domestic-animals)).
 
 ### INT8
 

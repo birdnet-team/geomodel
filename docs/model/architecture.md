@@ -57,7 +57,7 @@ by far the largest part of the network, so the bottleneck width is the main knob
 the file size.
 
 The network's sigmoid output is an encounter rate. Release checkpoints turn it
-into the app score inside the exported graph (see [Scores](scores.md)).
+into the score inside the exported graph (see [Scores](scores.md)).
 
 ## Teacher: habitat input
 

@@ -22,7 +22,9 @@ Cells are split by their H3 resolution-2 parent (blocks of ~86,000 km²): one te
 of the blocks is validation, one tenth test, the rest training. Held-out cells are
 therefore far from training cells, and a model cannot pass a test by remembering a
 neighbor. When the eBird benchmark is used as the test set, the test blocks go back
-into training (`train_teacher.py --benchmark`).
+into training (`train_teacher.py --benchmark`). The validation blocks go back into
+training when no epoch is chosen by validation loss (the default, no `--patience`).
+The release teacher therefore trains on all cells.
 
 ## File layout
 

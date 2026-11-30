@@ -5,8 +5,8 @@ python -m pipeline.taxonomy taxonomy.csv data/species.csv --cache data/gbif_keys
 ```
 
 The model's species are the species of the BirdNET taxonomy, the same list the
-audio models use. Every output carries a BirdNET id (`BN…`), so apps can join the
-geomodel with any BirdNET audio model without name matching. Sound classes (record
+audio models use. Every output carries a BirdNET id (`BN…`), so the
+geomodel joins any BirdNET audio model without name matching. Sound classes (record
 type other than `species`) have no geography and are skipped.
 
 The taxonomy is published as `BirdNET+_Taxonomy_v0.5-Nov2026.csv` in the
@@ -55,6 +55,6 @@ so later runs only ask for new names.
 
 `data/ubiquitous.csv` lists the species that are always in the model, whatever the
 data say: humans (`kind = human`) and domestic animals (`kind = domestic`: dog, cat,
-cattle, sheep, goat, horse, chicken, rats, honey bee). The apps use the human class
-to detect speech, so it must pass everywhere; domestic animals can turn up anywhere
+cattle, sheep, goat, horse, chicken, rats, honey bee). The human class
+is used to detect speech, so it must pass everywhere; domestic animals can turn up anywhere
 people live. How they are scored is described in [Scores](../model/scores.md).

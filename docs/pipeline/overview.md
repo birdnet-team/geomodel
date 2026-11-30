@@ -61,7 +61,7 @@ without resampling.
 The training target is an encounter rate: of all the
 [observer-days](gbif.md#observer-days) in a cell and week, the share on which the
 species was recorded. A birder would call it "how often do you see it there", and
-the app score is built from it (see [Scores](../model/scores.md)). It is neither
+the score is built from it (see [Scores](../model/scores.md)). It is neither
 abundance nor presence. A species recorded once in ten years in a busy cell gets a
 tiny rate. V3 trained on "was it ever recorded here" and so scored a single vagrant
 record like a common breeder.

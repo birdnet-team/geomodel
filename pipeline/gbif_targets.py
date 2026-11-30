@@ -36,7 +36,11 @@ notable birds (a sparrowhawk, a flock of bramblings) and leave out common ones, 
 an observer-day with only a sparrowhawk makes it look common. ``--bird-source ebird``
 counts birds (species and effort) from eBird's checklists only. ``prefer-ebird`` (the default) does
 so in every cell and week with at least ``--min-ebird`` eBird observer-days and uses
-all datasets elsewhere, so places with few eBird checklists keep their data. Species
+all datasets elsewhere, so places with few eBird checklists keep their data. ``tiered``
+adds a middle step: where eBird is thin, birds come from eBird and the other list-like
+datasets (at least 15 bird records per observer-day, such as national checklist
+portals and bird atlases) if those reach ``--min-ebird`` observer-days, and from all
+datasets only where they do not. Species
 that eBird's dataset never reports (it leaves out sensitive species) keep their
 records from the other datasets everywhere.
 
@@ -89,6 +93,7 @@ import time
 AVES_CLASS_KEY = 212
 H3_RES = 5
 EBIRD_DATASET = '4fa7b334-ce0d-4e88-aaae-2e0c138d049e'  # eBird Observation Dataset on GBIF
+LIST_LIKE = 15  # bird records per observer-day from which a dataset counts as list-like (--bird-source tiered)
 BULK_CELLS = 20  # an observer with records in this many resolution-5 cells on one date is not one person
 
 
@@ -119,7 +124,7 @@ def build(map_dir: str, species_csv: str, out_dir: str, *, half_life: float = 10
         files = files[:limit_files]
     if effort not in ('group', 'naturalist', 'modeled'):
         raise ValueError(f'unknown effort definition {effort!r}')
-    if bird_source not in ('all', 'ebird', 'prefer-ebird'):
+    if bird_source not in ('all', 'ebird', 'prefer-ebird', 'tiered'):
         raise ValueError(f'unknown bird source {bird_source!r}')
     other = "'Other'" if effort in ('naturalist', 'modeled') else 't.grp'
 
@@ -294,10 +299,21 @@ def build(map_dir: str, species_csv: str, out_dir: str, *, half_life: float = 10
     # shared non-bird effort that leaves out eBird's checklists, non-bird records from
     # that dataset are left out of the counts too, so that k <= n.
     nonbird_source = f"AND m.dataset_key <> '{EBIRD_DATASET}'" if effort in ('naturalist', 'modeled') else ''
+    list_like = 'FALSE'
+    if bird_source == 'tiered':
+        # datasets whose bird records come as lists: many species per observer-day
+        con.execute(f"""CREATE TEMP TABLE list_like AS SELECT dataset_key FROM (
+            SELECT dataset_key, count(*) / count(DISTINCT ({observer}, year, month, day)) AS per_day
+            FROM read_parquet({files!r}) WHERE class_key = {AVES_CLASS_KEY} AND {where} GROUP BY dataset_key)
+            WHERE per_day >= {LIST_LIKE} AND dataset_key <> '{EBIRD_DATASET}'""")
+        print(f'list-like bird datasets (>= {LIST_LIKE} records per observer-day):',
+              con.execute('SELECT count(*) FROM list_like').fetchone()[0], f'{time.time() - start:.0f} s', flush=True)
+        list_like = 'm.dataset_key IN (SELECT dataset_key FROM list_like)'
     con.execute(f"""CREATE TEMP TABLE od AS
         SELECT DISTINCT {h3_parent_sql(H3_RES)} AS cell, week, {'coalesce(m.species_key, -m.taxon_key)' if has_names else 'm.species_key'} AS species_key,
                CASE WHEN m.class_key = {AVES_CLASS_KEY} THEN 'Aves' ELSE {other} END AS grp,
-               m.bid AS birdnet_id, year, month, day, {observer} AS obs, m.dataset_key = '{EBIRD_DATASET}' AS eb
+               m.bid AS birdnet_id, year, month, day, {observer} AS obs, m.dataset_key = '{EBIRD_DATASET}' AS eb,
+               {list_like} AS ll
         FROM (SELECT * FROM {source} {not_bulk}) m LEFT JOIN grp_of t ON t.birdnet_id = m.bid
         WHERE {where} AND (m.class_key = {AVES_CLASS_KEY}
                            OR (t.birdnet_id IS NOT NULL AND t.grp <> 'Aves' {nonbird_source}))""")
@@ -307,15 +323,22 @@ def build(map_dir: str, species_csv: str, out_dir: str, *, half_life: float = 10
     # Bird source: keep eBird's bird rows only, everywhere or where eBird has enough observer-days.
     if bird_source == 'ebird':
         con.execute("DELETE FROM od WHERE grp = 'Aves' AND NOT eb")
-    elif bird_source == 'prefer-ebird':
+    elif bird_source in ('prefer-ebird', 'tiered'):
         # Species that eBird's dataset never reports (it leaves out sensitive species such
         # as the Great Green Macaw and the Gyrfalcon) keep their records from the other datasets.
         con.execute("CREATE TEMP TABLE in_ebird AS SELECT DISTINCT birdnet_id FROM od WHERE eb AND birdnet_id IS NOT NULL")
+        lists = lambda flag: f"""SELECT cell, week FROM (SELECT DISTINCT cell, week, year, month, day, obs FROM od
+                                    WHERE grp = 'Aves' AND {flag}) GROUP BY cell, week HAVING count(*) >= {min_ebird}"""
+        con.execute(f"CREATE TEMP TABLE eb_cw AS {lists('eb')}")
         con.execute(f"""DELETE FROM od WHERE grp = 'Aves' AND NOT eb
-            AND (birdnet_id IS NULL OR birdnet_id IN (SELECT birdnet_id FROM in_ebird)) AND (cell, week) IN (
-            SELECT cell, week FROM (SELECT DISTINCT cell, week, year, month, day, obs FROM od
-                                    WHERE grp = 'Aves' AND eb)
-            GROUP BY cell, week HAVING count(*) >= {min_ebird})""")
+            AND (birdnet_id IS NULL OR birdnet_id IN (SELECT birdnet_id FROM in_ebird))
+            AND (cell, week) IN (SELECT cell, week FROM eb_cw)""")
+        if bird_source == 'tiered':
+            # where eBird is thin: lists from eBird and the other list-like datasets, if they reach the same count
+            con.execute(f"""DELETE FROM od WHERE grp = 'Aves' AND NOT (eb OR ll)
+                AND (birdnet_id IS NULL OR birdnet_id IN (SELECT birdnet_id FROM in_ebird))
+                AND (cell, week) NOT IN (SELECT cell, week FROM eb_cw)
+                AND (cell, week) IN ({lists('(eb OR ll)')})""")
     if bird_source != 'all':
         print(f'bird source {bird_source}: {con.execute("SELECT count(*) FROM od").fetchone()[0]} rows kept',
               flush=True)
@@ -371,11 +394,11 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument('--effort', default='naturalist', choices=['naturalist', 'modeled', 'group'],
                         help='effort of non-bird species: all naturalist observer-days, naturalist '
                              'observer-days with a modeled species, or their own group')
-    parser.add_argument('--bird-source', default='prefer-ebird', choices=['prefer-ebird', 'ebird', 'all'],
+    parser.add_argument('--bird-source', default='prefer-ebird', choices=['prefer-ebird', 'tiered', 'ebird', 'all'],
                         help="birds from eBird where a cell and week has at least --min-ebird eBird "
-                             "observer-days and from every dataset elsewhere, from eBird's checklists only, "
-                             'or from every dataset')
-    parser.add_argument('--min-ebird', type=int, default=5, help='eBird observer-days for prefer-ebird')
+                             "observer-days and from every dataset elsewhere; tiered: list-like datasets in "
+                             "between; ebird: eBird's checklists only; all: every dataset")
+    parser.add_argument('--min-ebird', type=int, default=5, help='observer-days needed by prefer-ebird and tiered')
     parser.add_argument('--name-evidence', help='CSV (name, region, birdnet_id, n): records of a model species '
                         'in an H3 resolution-2 region that vote on what a reported name means there')
     parser.add_argument('--limit-files', type=int, default=0, help='read only the first N parts (tests)')

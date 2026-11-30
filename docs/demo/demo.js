@@ -18,7 +18,7 @@
   // ---- Configuration -------------------------------------------------------
   // Change with every model or code update so browsers fetch the new files instead of cached ones
   // (also in index.md for demo.js and demo.css).
-  var ASSET_VERSION = "4.0-rc6";
+  var ASSET_VERSION = "4.0";
   var MODEL_URL = "geomodel_int8.onnx?v=" + ASSET_VERSION;
   var LABELS_URL = "labels.txt?v=" + ASSET_VERSION;
 
@@ -634,7 +634,7 @@
   }
 
   // ---- Species richness ----------------------------------------------------
-  var RICHNESS_THRESHOLD = 0.1;  // the line the apps filter at
+  var RICHNESS_THRESHOLD = 0.1;  // the recommended filter line
 
   async function renderRichness() {
     if (rendering) { renderGeneration++; return; }

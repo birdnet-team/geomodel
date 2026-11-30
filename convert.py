@@ -892,7 +892,6 @@ def main():
         help="TorchScript export returns the logits of the scores instead of the scores",
     )
     # Scores are the default; the old flag is accepted and has no effect.
-    parser.add_argument("--torchscript-sigmoid", "--torchscript_sigmoid", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
 
     results = convert(

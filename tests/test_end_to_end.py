@@ -92,7 +92,7 @@ def test_documented_chain(work):
     run('train_teacher.py', f'{d}/train.npz', f'{d}/runs', '--tag', 'teacher', '--scale', '0.25',
         '--epochs', '2', '--batch-size', '64', '--device', 'cpu')
     run('distill.py', f'{d}/train.npz', f'{d}/runs/teacher.pt', f'{d}/habitat.parquet', f'{d}/runs', '--tag', 'student',
-        '--scale', '0.25', '--harmonics', '4', '--steps', '60', '--batch-size', '64', '--envelope', '2', '--bottleneck', '16', '--film', '8',
+        '--scale', '0.25', '--coord-harmonics', '4', '--steps', '60', '--batch-size', '64', '--envelope', '2', '--bottleneck', '16', '--film', '8',
         '--ubiquitous', f'{d}/ubiquitous.csv', '--population', f'{d}/population.parquet')
     run('package.py', f'{d}/runs/student.pt', f'{d}/taxonomy.csv', f'{d}/ubiquitous.csv', f'{d}/release', '--name', 'gm')
     teacher = subprocess.run([sys.executable, 'package.py', f'{d}/runs/teacher.pt', f'{d}/taxonomy.csv',
@@ -118,10 +118,11 @@ def test_documented_chain(work):
     exported = [line.split('\t')[0] for line in open(f'{d}/exports/labels.txt', encoding='utf-8')]
     assert exported == release.species  # the label file travels with the exports, in output order
 
-    run('package.py', f'{d}/runs/student.pt', f'{d}/taxonomy.csv', f'{d}/ubiquitous.csv', f'{d}/release', '--name', 'gm2',
-        '--nonbird-f0', '0.001')
-    f0 = dict(zip(load(f'{d}/release/gm2.pt').species, load(f'{d}/release/gm2.pt').curve['f0_species']))
+    f0 = dict(zip(release.species, release.curve['f0_species']))  # default: non-birds have their own anchor
     assert f0['BN00001'] == 0.003 and f0['BN20001'] == 0.001 and f0['BN22686'] == 0.003  # human keeps the common anchor
+    run('package.py', f'{d}/runs/student.pt', f'{d}/taxonomy.csv', f'{d}/ubiquitous.csv', f'{d}/release', '--name', 'gm2',
+        '--nonbird-f0', '0.003')
+    assert 'f0_species' not in load(f'{d}/release/gm2.pt').curve  # one anchor for all
 
     listing = run('predict.py', f'{d}/release/gm.pt', '--lat', '50.8', '--lon', '12.9', '--week', '22', '--threshold', '0')
     assert 'Human' in listing
@@ -195,6 +196,37 @@ def test_modeled_effort_counts_only_days_with_modeled_species(work):
         o = lambda t: t[t.grp == 'Other'].sort_values(['cell', 'week']).reset_index(drop=True)
         pd.testing.assert_frame_equal(o(e), o(eff['naturalist']))
 
+
+
+def test_tiered_bird_source(tmp_path):
+    """--bird-source tiered: where eBird is thin, birds come from eBird plus list-like datasets
+    (many species per observer-day) if those reach --min-ebird observer-days; incidental datasets drop out there."""
+    rows = []
+    def add(obs, day, dataset, keys):
+        for k in keys:
+            rows.append([obs, '', '1', '2021', '5', str(day), '50.8000', '12.9000', '', dataset, 'false', '212', str(k)])
+    add('e1', 8, EBIRD, [101, 102])                                # one eBird observer-day: below --min-ebird 2
+    add('a1', 9, 'atlas', [101, 102] + list(range(1000, 1016)))    # list-like: 18 bird records per observer-day
+    add('a2', 10, 'atlas', [101, 102] + list(range(1000, 1016)))
+    for i, day in enumerate((11, 12, 13)):
+        add(f'i{i}', day, 'inat', [102])                           # incidental: one record per observer-day
+    (tmp_path / 'occ.txt').write_text('\t'.join(COLUMNS) + '\n' + '\n'.join('\t'.join(r) for r in rows) + '\n')
+    pd.DataFrame([dict(birdnet_id=b, scientific_name=f'Species {b}', common_name=f'Species {b}', taxon_group=g,
+                       ebird_code=c, gbif_key=k, how='gbif_id') for k, _, b, g, c, _, _ in SPECIES]
+                 ).to_csv(tmp_path / 'species.csv', index=False)
+    with open(tmp_path / 'occ.txt', 'rb') as f:
+        out = subprocess.run([sys.executable, '-m', 'pipeline.gbif_map', f'{tmp_path}/map', '--workers', '1'], stdin=f,
+                             cwd=ROOT, capture_output=True, text=True, timeout=600)
+    assert out.returncode == 0, out.stderr
+    got = {}
+    for source in ('prefer-ebird', 'tiered'):
+        run('-m', 'pipeline.gbif_targets', f'{tmp_path}/map', f'{tmp_path}/species.csv', f'{tmp_path}/{source}',
+            '--bird-source', source, '--min-ebird', '2', '--threads', '1', '--mem', '1GB')
+        e = pd.read_parquet(f'{tmp_path}/{source}/effort_res5.parquet')
+        sp = pd.read_parquet(f'{tmp_path}/{source}/species_res5.parquet')
+        got[source] = (int(e[e.grp == 'Aves'].n.sum()), int(sp[sp.birdnet_id == 'BN00002'].k.sum()))
+    assert got['prefer-ebird'] == (6, 6)  # eBird too thin: every dataset
+    assert got['tiered'] == (3, 3)        # eBird + atlas lists; the incidental days are left out
 
 
 def test_species_matched_by_reported_name(tmp_path):

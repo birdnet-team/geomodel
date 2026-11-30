@@ -115,3 +115,35 @@ def test_v3_release_checkpoint_loads_with_its_labels(tmp_path):
     assert np.allclose(p.scores(lat, lng, week), 1 / (1 + np.exp(-logits)), atol=1e-6)
     assert find_labels(str(path), 3, p.species) == str(tmp_path / 'BirdNET+_Geomodel_V3.0.4_Global_14K_Labels.txt')
 
+
+
+def test_habitat_embedding_with_week():
+    import torch
+    from model.io import HabitatSeason, habitat_embedding, habitat_mlp
+    env = habitat_mlp(4, 8, week_harmonics=2)
+    assert isinstance(env, HabitatSeason)
+    x = torch.randn(3, 4)
+    a = habitat_embedding(env, x, torch.tensor([1., 1., 1.]))
+    b = habitat_embedding(env, x, torch.tensor([25., 25., 25.]))
+    assert a.shape == (3, 8) and not torch.allclose(a, b)  # the week changes the habitat term
+    plain = habitat_mlp(4, 8)
+    assert torch.allclose(habitat_embedding(plain, x, torch.tensor([1., 1., 1.])),
+                          habitat_embedding(plain, x, torch.tensor([25., 25., 25.])))
+    copy = habitat_mlp(4, 8, week_harmonics=2)
+    copy.load_state_dict(env.state_dict())  # saved and loaded like the plain MLP
+
+
+def test_habitat_week_climate():
+    import numpy as np
+    import torch
+    from model.io import climate_columns, habitat_embedding, habitat_mlp
+    names = [f'tavg_{m:02d}' for m in range(1, 13)] + [f'prec_{m:02d}' for m in range(1, 13)] + ['elev']
+    mean, std = np.full(25, 100.0, np.float32), np.full(25, 50.0, np.float32)
+    clim = climate_columns(names, mean, std)
+    env = habitat_mlp(25, 8, week_harmonics=0, climate=clim)
+    x = torch.zeros(2, 25)
+    x[:, 6] = 2.0  # July much warmer than the other months (normalized units)
+    july, january = env._week_climate(x, torch.tensor([27., 27.])), env._week_climate(x, torch.tensor([3., 3.]))
+    assert (july[:, 0] > january[:, 0]).all()  # the week's temperature follows the monthly column
+    assert torch.allclose(env._week_climate(x[:1], torch.tensor([27.])), july[:1])  # no dependence on the batch
+    assert habitat_embedding(env, x, torch.tensor([27., 3.])).shape == (2, 8)
