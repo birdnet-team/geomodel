@@ -18,7 +18,7 @@ python convert.py --checkpoint release/BirdNET+_Geomodel_V4.0_Global_17K.pt --ou
 | `tf` | `saved_model/` | TensorFlow SavedModel |
 | `torchscript` | `geomodel.pt` | traced TorchScript (`--torchscript-logits` returns logits instead of scores) |
 
-The apps ship the INT8 ONNX file. Its weights take one byte each, and nothing else
+The INT8 ONNX file is the smallest. Its weights take one byte each, and nothing else
 is rounded. ONNX Runtime's own dynamic quantization and TFLite's dynamic-range INT8
 also round the activations to 8 bits. That pushes some scores far up at places far
 from any data (in tests, a house spider scored 0.9 in the middle of the Pacific).

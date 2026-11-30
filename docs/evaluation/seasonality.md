@@ -13,7 +13,7 @@ eBird benchmark.
 For every benchmark cell and every species whose frequency there reaches at least
 5 % in some week:
 
-- an **off-season week** is a week with at least 50 checklists and frequency 0, an
+- an **off-season week** is a week with at least 50 eBird checklists and frequency 0, an
   observed absence;
 - an **in-season week** is a week with frequency of at least 5 %.
 
@@ -24,11 +24,11 @@ weeks it scores at 0.1 or more. Then the species with the most leaking weeks, or
 models only the species both have are counted.
 
 Part of the leak is unavoidable: the weeks right before arrival and after departure
-count as off-season if no checklist reported the species, while a smooth model
+count as off-season if no eBird checklist reported the species, while a smooth model
 still scores it there. Comparisons between models are what matters.
 
 `--species CODE --weeks FIRST LAST` looks at one species over a few weeks: cells with
-at least ten checklists, grouped by the species' frequency there (absent, up to 1 %,
+at least ten eBird checklists, grouped by the species' frequency there (absent, up to 1 %,
 1-5 %, over 5 %), with the median score and the share of cells at 0.1 or more per
 hemisphere. Barn Swallow in June (weeks 21-24) should stay below the line in the
 south, where it is absent.

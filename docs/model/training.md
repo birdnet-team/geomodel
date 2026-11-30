@@ -30,8 +30,8 @@ batching).
 
 ## Why two models
 
-Apps only know where and when, so the released model cannot take habitat as an
-input. But habitat is what lets a model predict a species in places nobody has
+A recording comes with a place and a time only, so the released model cannot take
+habitat as an input. But habitat is what lets a model predict a species in places nobody has
 recorded it: a teacher that has seen a warbler in many mountain forests will
 predict it in the next mountain forest. Distillation hands this knowledge to a
 model that only needs coordinates. The student is trained on the teacher's
@@ -56,7 +56,7 @@ $$
 Binary cross-entropy against a rate is the binomial log-likelihood per observer-day,
 so the sigmoid of the output learns the rate itself. The weight saturates: a row
 backed by one observer-day counts little, a row with 15 observer-days half, one with
-135 nine tenths, and a cell with fifty thousand checklists does not outweigh a
+135 nine tenths, and a cell with fifty thousand observer-days does not outweigh a
 thousand cells with a few hundred (`--c 15`). Species of the other group
 are masked out.
 
@@ -68,7 +68,7 @@ species slightly better in well-observed rows and slightly worse in sparse ones:
 bird top-10 capture in rows with one to three observer-days is 0.373, 0.366 and
 0.360 at c = 5, 15 and 40, while recall of regular species does not change. c = 15
 keeps the student's gain at half the cost in sparse places. Off-season leak and
-false rejections in the [App filter study](../evaluation/filter_study.md) did not
+false rejections in the [filter study](../evaluation/filter_study.md) did not
 change with c.
 
 ### Optimization
@@ -83,7 +83,8 @@ hidden regular species (0.66 % instead of 0.62 %). Since no epoch is chosen by
 validation loss, the validation blocks join the training data (with `--patience`, they
 stay out). Otherwise a tenth of the world, in blocks of about 86,000 km², would be
 predicted from habitat alone: well-surveyed places such as Fraser's Hill in Malaysia or
-the Hula Valley in Israel lost species recorded on more than half of their checklists.
+the Hula Valley in Israel lost species recorded on more than half of their eBird
+checklists.
 The output bias
 starts at -5 (rate 0.007), since most species are absent from most rows.
 
@@ -146,7 +147,7 @@ The output bias starts at -6. The checkpoint holds the weights, the species list
 
 ### INT8
 
-The apps ship the INT8 ONNX file: weight matrices stored as int8 with one scale per
+The INT8 ONNX file stores the weight matrices as int8 with one scale per
 output channel, arithmetic in float32 ([Export](export.md)). This can be emulated
 exactly in PyTorch by rounding the weights, and `--int8-check` scores the student
 that way next to the float32 result. The difference in GeoScore is a few tenths.
