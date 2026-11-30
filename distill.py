@@ -85,6 +85,9 @@ def parse_args(argv=None) -> argparse.Namespace:
                    help="humans and domestic animals with their score profiles ('' for none)")
     p.add_argument('--population', help='population table (pipeline.earthengine population), for the floors')
     p.add_argument('--no-ocean', dest='ocean', action='store_false', help='no ocean rule (training/ocean.py)')
+    p.add_argument('--season-envelope', type=float, default=0.0,
+                   help='limit each species to the latitudes its records reach in the week (+-2 weeks) plus '
+                        'this margin in degrees, where its group\'s records reach further (0 = off)')
     p.add_argument('--score-weight', type=float, default=0.0,
                    help='weight of a second loss on the scores (score curve applied to both rates), which '
                         'counts errors at low rates on the scale a filter line uses (0 = off)')
@@ -152,6 +155,49 @@ def envelope_mask(data: TrainingData, radius: int, skip_cells: np.ndarray | None
         inside = (F.max_pool2d(x, 2 * radius + 1, stride=1)[:, 0] > 0).numpy()
         parts.append(torch.from_numpy(np.stack([fill_gaps(m, max_gap) for m in inside])))
     return torch.cat(parts)
+
+
+def season_limits(data: TrainingData, margin: float, min_rows: int = 200, q: float = 0.01,
+                  skip_cells: np.ndarray | None = None) -> tuple[torch.Tensor, torch.Tensor]:
+    """``(north, south)``, each ``[species, 48]``: the latitudes a species' target is limited to in each week.
+
+    The limit is the ``1 - q`` (``q``) quantile of the latitudes of the species' records in the
+    week and two weeks on each side, plus (minus) ``margin`` degrees. It is set only where the
+    species has at least ``min_rows`` records in those weeks and the records of its group reach
+    beyond it in the same weeks: no limit where observers do not go further. Elsewhere north is
+    90 and south -90.
+    """
+    lat_bin = np.clip((data.cell_lat[data.row_cell] + 90).astype(np.int64), 0, 179)
+    week = data.row_week.astype(np.int64) - 1
+    key = week * 180 + lat_bin                                   # per row
+    use = np.ones(len(key), bool) if skip_cells is None else ~skip_cells[data.row_cell]
+    n_s = data.n_species
+    per_row = np.diff(data.ptr)
+    flat = np.repeat(np.where(use, key, -1).astype(np.int32), per_row)
+    keep = flat >= 0
+    flat = data.col[keep] * (48 * 180) + flat[keep]
+    hist = np.bincount(flat, minlength=n_s * 48 * 180).astype(np.int32).reshape(n_s, 48, 180)
+    del flat, keep
+    reach = np.bincount(data.row_group[use] * (48 * 180) + key[use],
+                        minlength=len(data.groups) * 48 * 180).reshape(len(data.groups), 48, 180)
+    window = lambda h: sum(np.roll(h, d, axis=1) for d in (-2, -1, 0, 1, 2))
+    hist, reach = window(hist), window(reach)
+    north = np.full((n_s, 48), 90.0, np.float32)
+    south = np.full((n_s, 48), -90.0, np.float32)
+    g_any = reach > 0
+    g_top = 179 - np.argmax(g_any[:, :, ::-1], axis=2) - 90 + 1.0   # upper edge of the northernmost bin
+    g_bot = np.argmax(g_any, axis=2) - 90.0
+    for i in range(0, n_s, 500):
+        h = hist[i:i + 500].astype(np.float64)
+        total = h.sum(2)
+        cum = np.cumsum(h, 2) / np.maximum(total, 1)[..., None]
+        hi = np.argmax(cum >= 1 - q, axis=2) - 90 + 1.0 + margin
+        lo = np.argmax(cum > q, axis=2) - 90.0 - margin
+        grp = data.species_group[i:i + 500]
+        ok = total >= min_rows
+        north[i:i + 500] = np.where(ok & (hi < g_top[grp]), hi, 90.0)
+        south[i:i + 500] = np.where(ok & (lo > g_bot[grp]), lo, -90.0)
+    return torch.from_numpy(north), torch.from_numpy(south)
 
 
 def fill_gaps(inside: np.ndarray, max_gap: int) -> np.ndarray:
@@ -267,6 +313,14 @@ def main(argv=None) -> None:
         lng_bin = torch.clamp((pool_lng + 180).long(), 0, 359)
         print(f'envelope {args.envelope}°: {envelope.float().mean().item() * 100:.1f} % of (species, bin) inside', flush=True)
 
+    north = south = None
+    if args.season_envelope:
+        north, south = season_limits(data, args.season_envelope, skip_cells=skip)
+        north, south = north.to(device), south.to(device)
+        limited = (north < 90) | (south > -90)
+        print(f'season envelope {args.season_envelope:g}°: {limited.float().mean().item() * 100:.1f} % of '
+              f'(species, week) limited, {int(limited.any(1).sum())} species', flush=True)
+
     species, codes = list(data.species), list(data.codes)
     floor_cols, floor_rates = [], None
     if args.ubiquitous:
@@ -305,6 +359,10 @@ def main(argv=None) -> None:
                                                     + habitat_embedding(env, pool_feat[i], week)))
             if envelope is not None:
                 target = target * envelope[:, lat_bin[i], lng_bin[i]].T
+            if north is not None:
+                w = week.long() - 1
+                la = pool_lat[i][:, None]
+                target = target * ((la <= north[:, w].T) & (la >= south[:, w].T))
             if sea is not None:
                 target = torch.where(sea[i][:, None] & ~marine[None], torch.zeros_like(target), target)
                 target = torch.where(inland[i][:, None], torch.zeros_like(target), target)

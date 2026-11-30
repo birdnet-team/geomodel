@@ -1,7 +1,7 @@
 import numpy as np
 import torch
 
-from distill import envelope_mask, fill_gaps, quantize_weights
+from distill import envelope_mask, fill_gaps, quantize_weights, season_limits
 from model.model import create_model
 from training.data import HELD_OUT, TRAIN, VALIDATION, TrainingData
 from training.ocean import antarctic_cells, ice_cap_cells, ice_mask, marine_species, near_sea, open_ocean
@@ -53,6 +53,30 @@ def test_envelope_leaves_out_held_out_cells(tiny_training_file):
     env = envelope_mask(data, radius=2, skip_cells=skip)
     assert not env[0].any() and not env[1].any()  # recorded only near the benchmark point
     assert env[2, int(-33.9 + 90), int(151.2 + 180)]
+
+
+def test_season_limits():
+    from types import SimpleNamespace
+    # species 0 at 50.5 N in weeks 20-24 and at 70.5 N in week 2; species 1 (resident) at 70.5 N all
+    # year; bird records reach 70.5 N in every week, so species 0's summer limit is set, its winter one not
+    cells = np.array([50.5, 70.5, -20.5], np.float32)
+    rows, cols = [], []
+    for w in range(1, 49):
+        rows.append((1, w)); cols.append([1])
+    for w in range(20, 25):
+        rows.append((0, w)); cols.append([0])
+    cols[rows.index((1, 2))].append(0)                 # species 0 also at 70.5 N in week 2
+    rows.append((2, 22)); cols.append([1])   # southern record of the resident in week 22
+    ptr = np.cumsum([0] + [len(c) for c in cols])
+    d = SimpleNamespace(ptr=ptr, col=np.array([c for cc in cols for c in cc], np.int64),
+                        row_cell=np.array([r[0] for r in rows]), row_week=np.array([r[1] for r in rows], np.float32),
+                        row_group=np.zeros(len(rows), np.int64), cell_lat=cells, n_species=2, groups=['Aves'],
+                        species_group=np.zeros(2, np.int64))
+    north, south = season_limits(d, margin=1, min_rows=1)
+    assert north[0, 21] == 52 and south[0, 21] == 49     # bins 140 (50-51 N), +-1 degree
+    assert north[0, 1] == 90                              # week 2: its record is the northernmost
+    assert north[0, 35] == 90                             # no records in weeks 34-38: no limit
+    assert north[1, 21] == 90 and south[1, 21] == -90     # the resident's records are the group's extremes
 
 
 def test_open_ocean_and_marine_species(tiny_training_file):
