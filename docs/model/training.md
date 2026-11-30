@@ -74,10 +74,10 @@ did not change with c.
 AdamW (learning rate 1e-3, weight decay 1e-4), one-cycle schedule, batches of 1,024
 rows, gradient clipping at 5, twelve epochs. The model after the last epoch is kept.
 A teacher stopped after six epochs is still improving: with twelve, its student scores
-80.3 instead of 79.6 on the benchmark. Twelve epochs, c = 40 and the tiered bird
-source together give 80.7, and the student hides fewer regular species below 0.1 in
-well-observed places (0.48 % instead of 0.60 % of regular species-cell-weeks), at the
-same filter study result.
+80.3 instead of 79.6 on the benchmark. In the same comparison, twelve epochs, c = 40
+and the tiered bird source together gave 80.7, and the student hid fewer regular species
+below 0.1 in well-observed places (0.48 % instead of 0.60 % of regular
+species-cell-weeks), at the same filter study result.
 Validation loss is lowest around the peak learning rate (a third into training), but a teacher kept
 there spreads species into well-surveyed cells without records, and its student shows
 them: on the benchmark, a student of the last epoch has 8,262 instead of 15,843 entries
@@ -188,4 +188,7 @@ only in the seed scored 77.5 and 76.6 on the benchmark at c = 5 (early stopping
 picked epoch 3 in one run and epoch 2 in the other) and 78.9 and 77.4 at c = 40.
 Two students distilled from the same teacher with different seeds differed by 0.02.
 Differences between teachers of up to about 1.5 points can be seed noise, so
-compare recipes on more than one teacher seed.
+compare recipes on more than one teacher seed. The release training file, built with
+the stricter list-like test of stage 3 (3,846 instead of 4,355 list-like datasets),
+gives a student of 80.1 and a teacher of 81.4, against 80.7 and 81.5 for the same
+recipe and seeds on the file built before.

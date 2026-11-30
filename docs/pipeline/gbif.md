@@ -143,7 +143,8 @@ uses eBird's checklists only.
 
 The default, `--bird-source tiered`, adds a middle step for cells and weeks where eBird is thin:
 birds come from eBird and the other list-like datasets, those with at least 15 bird
-records per observer-day (national checklist portals, bird atlases), if together
+records per observer-day (national checklist portals, bird atlases; records without
+an observer count per cell and date, bulk uploads aside), if together
 they reach `--min-ebird` observer-days, and from all datasets only where they do
 not. In rural eastern Germany, where single-observation platforms outnumber eBird
 two to seven times, they report the Common Blackbird on 2-9 % of observer-days
