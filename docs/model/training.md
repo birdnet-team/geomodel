@@ -9,19 +9,19 @@ python train_teacher.py data/train.npz runs/teacher --tag teacher --seed 1 \
     --benchmark data/benchmark/bench_20k --habitat-table data/ee/habitat_res5.parquet
 
 python distill.py data/train.npz runs/teacher/teacher.pt data/ee/habitat_res5.parquet runs/student \
-    --tag student --population data/ee/population_res5.parquet --ubiquitous data/ubiquitous.csv \
-    --benchmark data/benchmark/bench_20k --int8-check
+    --tag student --population data/ee/population_res5.parquet --benchmark data/benchmark/bench_20k --int8-check
 
 python package.py runs/student/student.pt taxonomy.csv data/ubiquitous.csv release \
-    --name BirdNET+_Geomodel_V4.0_Global_17K --nonbird-f0 0.001
+    --name BirdNET+_Geomodel_V4.0_Global_17K
 ```
 
-The defaults of both training scripts are the release recipe: teacher c = 15 and six
+The defaults of all three scripts are the release recipe: teacher c = 15 and six
 epochs; student network scale 1.1, FiLM width 64, bottleneck 272, 16 coordinate
-harmonics, range envelope 4° and the ocean rule, 150,000 steps. The release model
+harmonics, range envelope 4°, the ocean rule and the profiles in `data/ubiquitous.csv`,
+150,000 steps; score curve with slope 2.5 and anchor 0.3 % (0.1 % for non-birds). The release model
 uses a training file built with naturalist effort (`pipeline.gbif_targets --effort
-naturalist`, [GBIF records](../pipeline/gbif.md#effort)) and the separate non-bird
-anchor (`--nonbird-f0 0.001`, [Scores](scores.md#a-separate-anchor-for-non-birds)).
+naturalist`, [GBIF records](../pipeline/gbif.md#effort)); the separate non-bird anchor
+is described in [Scores](scores.md#a-separate-anchor-for-non-birds).
 
 On one RTX 4090 the teacher takes about 25 minutes and the student about 35; the
 benchmark evaluation at the end of each adds about ten minutes on the CPU. The
@@ -155,7 +155,8 @@ that way next to the float32 result. The difference in GeoScore is a few tenths.
 | | `--week-harmonics`, `--coord-harmonics`, `--scale` | network shape |
 | `distill.py` | `--envelope 0` | no range envelope |
 | | `--no-ocean` | no ocean rule |
-| | `--scale`, `--film`, `--bottleneck`, `--harmonics` | network shape and size |
+| | `--scale`, `--film`, `--bottleneck`, `--coord-harmonics` | network shape and size |
+| `package.py` | `--nonbird-f0 0.003` | one anchor for all species |
 | `pipeline.gbif_targets` | `--effort group` | non-bird effort from the species' own group |
 | | `--effort modeled` | non-bird effort from observer-days with a modeled species |
 | | `--half-life` | recency weighting (large value = none) |

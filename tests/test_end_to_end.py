@@ -92,7 +92,7 @@ def test_documented_chain(work):
     run('train_teacher.py', f'{d}/train.npz', f'{d}/runs', '--tag', 'teacher', '--scale', '0.25',
         '--epochs', '2', '--batch-size', '64', '--device', 'cpu')
     run('distill.py', f'{d}/train.npz', f'{d}/runs/teacher.pt', f'{d}/habitat.parquet', f'{d}/runs', '--tag', 'student',
-        '--scale', '0.25', '--harmonics', '4', '--steps', '60', '--batch-size', '64', '--envelope', '2', '--bottleneck', '16', '--film', '8',
+        '--scale', '0.25', '--coord-harmonics', '4', '--steps', '60', '--batch-size', '64', '--envelope', '2', '--bottleneck', '16', '--film', '8',
         '--ubiquitous', f'{d}/ubiquitous.csv', '--population', f'{d}/population.parquet')
     run('package.py', f'{d}/runs/student.pt', f'{d}/taxonomy.csv', f'{d}/ubiquitous.csv', f'{d}/release', '--name', 'gm')
     teacher = subprocess.run([sys.executable, 'package.py', f'{d}/runs/teacher.pt', f'{d}/taxonomy.csv',
@@ -118,10 +118,11 @@ def test_documented_chain(work):
     exported = [line.split('\t')[0] for line in open(f'{d}/exports/labels.txt', encoding='utf-8')]
     assert exported == release.species  # the label file travels with the exports, in output order
 
-    run('package.py', f'{d}/runs/student.pt', f'{d}/taxonomy.csv', f'{d}/ubiquitous.csv', f'{d}/release', '--name', 'gm2',
-        '--nonbird-f0', '0.001')
-    f0 = dict(zip(load(f'{d}/release/gm2.pt').species, load(f'{d}/release/gm2.pt').curve['f0_species']))
+    f0 = dict(zip(release.species, release.curve['f0_species']))  # default: non-birds have their own anchor
     assert f0['BN00001'] == 0.003 and f0['BN20001'] == 0.001 and f0['BN22686'] == 0.003  # human keeps the common anchor
+    run('package.py', f'{d}/runs/student.pt', f'{d}/taxonomy.csv', f'{d}/ubiquitous.csv', f'{d}/release', '--name', 'gm2',
+        '--nonbird-f0', '0.003')
+    assert 'f0_species' not in load(f'{d}/release/gm2.pt').curve  # one anchor for all
 
     listing = run('predict.py', f'{d}/release/gm.pt', '--lat', '50.8', '--lon', '12.9', '--week', '22', '--threshold', '0')
     assert 'Human' in listing

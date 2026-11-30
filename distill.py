@@ -1,11 +1,11 @@
 """Train the student: coordinates and week -> encounter rate, learned from the teacher.
 
     python distill.py data/train.npz runs/teacher/teacher.pt data/ee/habitat_res5.parquet runs/student \\
-        --population data/ee/population_res5.parquet --ubiquitous data/ubiquitous.csv \\
-        --benchmark data/benchmark/bench_20k --int8-check
+        --population data/ee/population_res5.parquet --benchmark data/benchmark/bench_20k --int8-check
 
 The defaults are the release recipe (network scale 1.1, FiLM width 64, bottleneck 272,
-16 coordinate harmonics, envelope 4°, ocean rule, 150,000 steps).
+16 coordinate harmonics, envelope 4°, ocean rule, the profiles in data/ubiquitous.csv,
+150,000 steps).
 
 Apps only know where and when, so the released model cannot take habitat as an
 input. The teacher can (``train_teacher.py``); the student learns to reproduce the
@@ -69,7 +69,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument('--tag', default='student')
     # network
     p.add_argument('--scale', type=float, default=1.1, help='model size (1.0: 512-wide, 4 blocks)')
-    p.add_argument('--harmonics', type=int, default=16, help='coordinate harmonics')
+    p.add_argument('--coord-harmonics', dest='harmonics', type=int, default=16, help='coordinate harmonics')
     p.add_argument('--week-harmonics', type=int, default=8)
     p.add_argument('--bottleneck', type=int, default=272, help='width before the output layer (size budget)')
     p.add_argument('--film', type=int, default=64, help='width of the week (FiLM) generators')
@@ -80,7 +80,8 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument('--seed', type=int, default=0)
     # targets
     p.add_argument('--envelope', type=int, default=4, help='range envelope radius in degrees (0 = off)')
-    p.add_argument('--ubiquitous', help='CSV: birdnet_id, name, kind (human / domestic)')
+    p.add_argument('--ubiquitous', default='data/ubiquitous.csv',
+                   help="humans and domestic animals with their score profiles ('' for none)")
     p.add_argument('--population', help='population table (pipeline.earthengine population), for the floors')
     p.add_argument('--no-ocean', dest='ocean', action='store_false', help='no ocean rule (training/ocean.py)')
     # evaluation
