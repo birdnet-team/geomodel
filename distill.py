@@ -7,7 +7,7 @@ The defaults are the release recipe (network scale 1.1, FiLM width 64, bottlenec
 16 coordinate harmonics, envelope 4°, ocean rule, the profiles in data/ubiquitous.csv,
 150,000 steps).
 
-Apps only know where and when, so the released model cannot take habitat as an
+A recording comes with a place and a time only, so the released model cannot take habitat as an
 input. The teacher can (``train_teacher.py``); the student learns to reproduce the
 teacher's predictions from coordinates and week alone.
 
@@ -23,13 +23,14 @@ Three options change the teacher's targets:
   on another continent with a similar climate.
 * ``--ubiquitous``: humans and domestic animals get a minimum score that grows with
   population density and built-up area, each species on its own profile from the
-  file (humans 0.30-0.50, domestic animals 0.22-0.50), whether or not the training
+  file (humans 0.30-0.50, domestic animals 0.215-0.50), whether or not the training
   data have them. Species listed there
   without data (e.g. the domestic dog) are added as outputs.
-* the ocean rule (on unless ``--no-ocean``): open-ocean cells and the land of
-  Antarctica (which has no habitat data) join the pool, and there only marine
-  species (recorded repeatedly in open-ocean training cells) keep their rates, so
-  land species do not spill offshore or onto the ice.
+* the ocean rule (on unless ``--no-ocean``): open-ocean cells, the land of
+  Antarctica and Arctic ice caps without habitat data join the pool. There, and on
+  habitat cells covered by permanent ice, only marine species (recorded repeatedly in
+  open-ocean training cells) keep their rates, so land species do not spill offshore
+  or onto the ice; on ice more than 50 km from the sea no species does.
 
 ``--holdout-km`` leaves records near benchmark cells out of the envelope and the
 marine species, for a strictly spatial test with a teacher trained the same way.
@@ -56,7 +57,7 @@ import torch.nn.functional as F
 from model.io import DEFAULT_CURVE, curve_terms, habitat_embedding, load as load_checkpoint
 from model.model import create_model
 from training.data import TrainingData
-from training.ocean import ANTARCTIC, antarctic_cells, marine_species, ocean_cells, open_ocean
+from training.ocean import ANTARCTIC, antarctic_cells, ice_cap_cells, ice_mask, marine_species, ocean_cells, open_ocean
 from training.ubiquitous import load_ubiquitous, profile_scores
 
 
@@ -225,12 +226,15 @@ def main(argv=None) -> None:
     lat_all = np.concatenate([centers[:, 0], data.cell_lat])
     lng_all = np.concatenate([centers[:, 1], data.cell_lng])
 
-    marine = sea = None
+    marine = sea = inland = None
     if args.ocean:
-        # Open-ocean cells and Antarctic land join the pool (no habitat data there); only
-        # marine species keep their rates at sea and on the ice.
+        # Open-ocean cells, Antarctic land and Arctic ice caps join the pool (no habitat data
+        # there); only marine species keep their rates at sea and on the ice near the sea,
+        # and nothing does farther inland on the ice.
         sea_lat, sea_lng = ocean_cells()
         ice_lat, ice_lng = antarctic_cells()
+        cap_lat, cap_lng = ice_cap_cells(set(habitat.h3))
+        ice_lat, ice_lng = np.concatenate([ice_lat, cap_lat]), np.concatenate([ice_lng, cap_lng])
         sea_lat, sea_lng = np.concatenate([sea_lat, ice_lat]), np.concatenate([sea_lng, ice_lng])
         no_data = np.clip((np.zeros((len(sea_lat), raw.shape[1]), np.float32) - teacher.feature_mean)
                           / teacher.feature_std, -6, 6).astype(np.float32)
@@ -238,10 +242,16 @@ def main(argv=None) -> None:
         pool_hex += [h3.latlng_to_cell(float(a), float(b), 5) for a, b in zip(sea_lat, sea_lng)]
         lat_all, lng_all = np.concatenate([lat_all, sea_lat]), np.concatenate([lng_all, sea_lng])
         has_habitat = np.concatenate([np.ones(len(habitat), bool), data.cell_has_habitat, np.zeros(len(sea_lat), bool)])
-        sea = torch.from_numpy((open_ocean(lat_all, lng_all) | (lat_all < ANTARCTIC)) & ~has_habitat).to(device)
+        ice_share = np.zeros(len(lat_all), np.float32)
+        if 'lc_15' in names:  # permanent snow and ice
+            ice_share[:len(raw)] = raw[:, 1 + names.index('lc_15')]
+        ice, far = ice_mask(lat_all, lng_all, has_habitat, ice_share)
+        sea = torch.from_numpy(((open_ocean(lat_all, lng_all) | (lat_all < ANTARCTIC)) & ~has_habitat) | ice).to(device)
+        inland = torch.from_numpy(far).to(device)
         marine = torch.from_numpy(marine_species(data, skip_cells=skip)).to(device)
-        print(f'ocean: {len(sea_lat) - len(ice_lat)} open-ocean and {len(ice_lat)} Antarctic cells added, {int(sea.sum())} pool cells at sea, '
-              f'{int(marine.sum())} marine species', flush=True)
+        print(f'ocean: {len(sea_lat) - len(ice_lat)} open-ocean, {len(ice_lat) - len(cap_lat)} Antarctic and '
+              f'{len(cap_lat)} ice-cap cells added, {int(sea.sum())} pool cells at sea or on ice, {int(far.sum())} of them '
+              f'inland ice, {int(marine.sum())} marine species', flush=True)
     pool_lat = torch.from_numpy(lat_all).to(device)
     pool_lng = torch.from_numpy(lng_all).to(device)
     pool_feat = torch.from_numpy(features).to(device)
@@ -293,6 +303,7 @@ def main(argv=None) -> None:
                 target = target * envelope[:, lat_bin[i], lng_bin[i]].T
             if sea is not None:
                 target = torch.where(sea[i][:, None] & ~marine[None], torch.zeros_like(target), target)
+                target = torch.where(inland[i][:, None], torch.zeros_like(target), target)
             if n_extra:
                 target = torch.cat([target, torch.zeros(len(target), n_extra, device=device)], 1)
             if floor_cols:

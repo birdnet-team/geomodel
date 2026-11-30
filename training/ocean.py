@@ -15,6 +15,14 @@ pool has no Antarctic land and the student would extend its fit there freely (a
 swift at the South Pole). ``antarctic_cells`` adds the land south of 60°S to the
 pool, and there too only marine species keep their rates: the birds and seals of
 Antarctica all feed at sea, and the envelope removes them far from their records.
+
+Ice caps get the same rule. Most of the Greenland ice sheet has no habitat data, and
+the cells that do (permanent snow and ice, ``ICE_SHARE``) read as sea-level ice
+because the elevation layer has no values there; either way the student put summer
+birds and whales on the ice cap. ``ice_cap_cells`` adds the land between 59°N and
+78.5°N without habitat data to the pool, and ``ice_mask`` marks it, the Antarctic land and
+the habitat cells covered by ice. On ice, marine species keep
+their rates within ``INLAND_KM`` of the sea; farther inland every species is set to 0.
 """
 
 from __future__ import annotations
@@ -25,6 +33,9 @@ import numpy as np
 
 EARTH_RADIUS_KM = 6371.0
 ANTARCTIC = -60.0  # latitude south of which land counts as sea
+ARCTIC = (59.0, 78.5)  # latitudes between which land without habitat data counts as ice (the layers end at 78.8°N)
+ICE_SHARE = 0.9    # share of permanent snow and ice (land cover class 15) from which a habitat cell counts as ice
+INLAND_KM = 50.0   # farther than this from the sea, nothing keeps a rate on the ice
 
 
 def _ring(lat: np.ndarray, lng: np.ndarray, radius_km: float, bearings: int) -> tuple[np.ndarray, np.ndarray]:
@@ -87,6 +98,53 @@ def antarctic_cells(res: int = 4, south: float = ANTARCTIC, buffer_km: float = 2
     centers = np.concatenate([centers, pole[pole[:, 0] < pole_lat]])
     keep = ~open_ocean(centers[:, 0], centers[:, 1], buffer_km)
     return centers[keep, 0].astype(np.float32), centers[keep, 1].astype(np.float32)
+
+
+def ice_cap_cells(habitat_cells: set, res: int = 4, band: tuple[float, float] = ARCTIC,
+                  buffer_km: float = 25.0) -> tuple[np.ndarray, np.ndarray]:
+    """Centers of H3 cells at ``res`` within the latitude ``band`` on land whose resolution-5 cell has no habitat data."""
+    import h3
+
+    cells = [c for base in h3.get_res0_cells() for c in h3.cell_to_children(base, res)]
+    centers = np.array([h3.cell_to_latlng(c) for c in cells])
+    centers = centers[(centers[:, 0] > band[0]) & (centers[:, 0] < band[1])]
+    from global_land_mask import globe
+
+    on_land = np.asarray(globe.is_land(centers[:, 0], centers[:, 1]), bool)
+    uncovered = np.array([h3.latlng_to_cell(a, b, 5) not in habitat_cells for a, b in centers])
+    keep = on_land & uncovered & ~open_ocean(centers[:, 0], centers[:, 1], buffer_km)
+    return centers[keep, 0].astype(np.float32), centers[keep, 1].astype(np.float32)
+
+
+def near_sea(lat, lng, km: float = INLAND_KM, rings: int = 5, bearings: int = 16) -> np.ndarray:
+    """True where the land mask has water at the point or on circles out to ``km``."""
+    from global_land_mask import globe
+
+    lat = np.clip(np.asarray(lat, np.float64).ravel(), -89.99, 89.99)
+    lng = np.asarray(lng, np.float64).ravel()
+    water = ~np.asarray(globe.is_land(lat, lng), bool)
+    for k in range(1, rings + 1):
+        ring_lat, ring_lng = _ring(lat, lng, km * k / rings, bearings)
+        ring_lat = np.clip(ring_lat, -89.99, 89.99)
+        water |= ~np.asarray(globe.is_land(ring_lat.ravel(), ring_lng.ravel()), bool).reshape(len(lat), -1).all(1)
+    return water
+
+
+def ice_mask(lat, lng, has_habitat: np.ndarray, ice_share: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """``(ice, inland)`` per pool cell: on ice (Antarctic land, land in the ``ARCTIC`` band without
+    habitat data, or habitat cells with at least ``ICE_SHARE`` permanent ice), and on ice farther
+    than ``INLAND_KM`` from the sea."""
+    from global_land_mask import globe
+
+    lat = np.asarray(lat, np.float64)
+    lng = np.asarray(lng, np.float64)
+    on_land = np.asarray(globe.is_land(np.clip(lat, -89.99, 89.99), lng), bool)
+    bare = ~has_habitat & on_land & ((lat < ANTARCTIC) | ((lat > ARCTIC[0]) & (lat < ARCTIC[1])))
+    ice = bare | (has_habitat & (ice_share >= ICE_SHARE))
+    inland = np.zeros_like(ice)
+    if ice.any():
+        inland[ice] = ~near_sea(lat[ice], lng[ice])
+    return ice, inland
 
 
 def marine_species(data, buffer_km: float = 25.0, min_rows: int = 5,

@@ -1,4 +1,4 @@
-"""Export a release checkpoint to the formats apps and libraries load.
+"""Export a release checkpoint to the formats other software loads.
 
     python convert.py --checkpoint release/BirdNET+_Geomodel_V4.0_Global_17K.pt --outdir exports \
         --formats onnx onnx_fp16 onnx_int8 torchscript
@@ -206,6 +206,27 @@ def _torch_onnx_export(wrapper: nn.Module, dummy: torch.Tensor, path: Path) -> N
             opset_version=18,
         )
     _strip_onnx_debug_metadata(path)
+
+
+def _strip_torchscript_debug(path: Path) -> None:
+    """Remove the ``*.debug_pkl`` entries of a saved TorchScript file.
+
+    They map the graph to source lines of the machine that traced it (absolute
+    paths) and are not needed to load or run the module.
+    """
+    import shutil
+    import tempfile
+    import zipfile
+
+    with zipfile.ZipFile(path) as src:
+        entries = [i for i in src.infolist() if not i.filename.endswith(".debug_pkl")]
+        if len(entries) == len(src.infolist()):
+            return
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+            with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED) as dst:
+                for info in entries:
+                    dst.writestr(info, src.read(info.filename))
+    shutil.move(tmp.name, path)
 
 
 def _strip_onnx_debug_metadata(path: Path) -> None:
@@ -479,6 +500,7 @@ def _export_torchscript(
     # unused submodules): a smaller, self-contained module.
     frozen = torch.jit.freeze(traced)
     torch.jit.save(frozen, str(path))
+    _strip_torchscript_debug(path)
 
     activation = "scores" if apply_sigmoid else "logits of the scores"
     print(f"  Output: {activation}")
@@ -891,7 +913,6 @@ def main():
         action="store_true",
         help="TorchScript export returns the logits of the scores instead of the scores",
     )
-    # Scores are the default; the old flag is accepted and has no effect.
     args = parser.parse_args()
 
     results = convert(

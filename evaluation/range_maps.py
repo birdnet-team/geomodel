@@ -3,10 +3,10 @@
     python -m evaluation.range_maps CHECKPOINT OUT_DIR --species "Hirundo rustica" "Cuculus canorus" \\
         --taxonomy TAXONOMY.csv [--compare V3.pt --compare-labels V3_labels.txt] [--res 1.0] [--fps 6]
 
-Each frame shows the app score of the species on a regular latitude / longitude
+Each frame shows the score of the species on a regular latitude / longitude
 grid (80 N to 60 S) for one of the 48 weeks; land is gray, sea white, and only
 land is colored. The color steps are at 0.02, 0.05, 0.1, 0.25 and 0.5, so the
-default app line of 0.1 is one of the color edges. Each panel title gives the
+recommended line of 0.1 is one of the color edges. Each panel title gives the
 share of land at or above 0.1 that week. With ``--compare``, the second
 checkpoint (for example a V3 release) is drawn on the left and the checkpoint on
 the right, on the same scale.

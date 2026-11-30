@@ -46,7 +46,7 @@ import pandas as pd
 
 STRATA = ('thin', 'medium', 'dense')
 CLASSES = ('regular', 'scarce', 'vagrant', 'unreported')
-SCORE_LINE = 0.1  # app line; rate models are scored at the rate their curve maps to it (0.003 by default)
+SCORE_LINE = 0.1  # recommended filter line; rate models are scored at the rate their curve maps to it (0.003 by default)
 
 Predict = Callable[[float, float, Sequence[int]], np.ndarray]
 

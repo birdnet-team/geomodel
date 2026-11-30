@@ -78,7 +78,7 @@ A teacher stopped after six epochs is still improving: with twelve, its student 
 source together give 80.7, and the student hides fewer regular species below 0.1 in
 well-observed places (0.48 % instead of 0.60 % of regular species-cell-weeks), at the
 same filter study result.
-Validation loss is lowest around the peak learning rate (epoch 1-2), but a teacher kept
+Validation loss is lowest around the peak learning rate (a third into training), but a teacher kept
 there spreads species into well-surveyed cells without records, and its student shows
 them: on the benchmark, a student of the last epoch has 8,262 instead of 15,843 entries
 scored >= 0.5 in cells where eBird has no record all year, at about the same rate of
@@ -129,7 +129,7 @@ coastal bird, stay outside.
 
 **Humans and domestic animals** (`--ubiquitous`, `--population`). Their targets get a
 floor that grows with population density and built-up area, on a profile per species:
-humans from 0.30 on empty land to 0.50 in towns, domestic animals from 0.22-0.26 to
+humans from 0.30 on empty land to 0.50 in towns, domestic animals from 0.215-0.26 to
 0.41-0.50 ([Scores](scores.md#humans-and-domestic-animals)).
 
 **Ocean** (on by default, `--no-ocean` turns it off). Open-ocean cells (H3 resolution 3, more than 25 km from any
@@ -141,6 +141,15 @@ resolution 6 within 1.5° of the pole, where longitude changes fast) is handled 
 Antarctica are marine species, and without these cells the student carried African
 species down the same meridians onto the ice (Common Swift 0.89 at 85°S, Barn Swallow
 0.59 at the South Pole).
+
+Ice caps follow the same rule. Most of the Greenland ice sheet has no habitat data,
+and its cells that do (at least 90 % permanent snow and ice) read as ice at sea level,
+since the elevation layer has no values there. Without the rule, the student put
+breeding birds on the ice sheet all year (Northern Wheatear 0.53 in January at 70.5°N
+30.5°W) and whales and seals far inland. Land between 59°N and 78.5°N without habitat
+data joins the pool (H3 resolution 4); there, on the Antarctic land and on habitat
+cells covered by ice, only marine species keep their rates, and only within 50 km of
+the sea. Farther inland on the ice every species is set to zero.
 
 ### Optimization
 

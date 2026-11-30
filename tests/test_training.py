@@ -4,7 +4,7 @@ import torch
 from distill import envelope_mask, fill_gaps, quantize_weights
 from model.model import create_model
 from training.data import HELD_OUT, TRAIN, VALIDATION, TrainingData
-from training.ocean import antarctic_cells, marine_species, open_ocean
+from training.ocean import antarctic_cells, ice_cap_cells, ice_mask, marine_species, near_sea, open_ocean
 from training.ubiquitous import load_ubiquitous, profile_scores
 
 
@@ -192,3 +192,16 @@ def test_ubiquitous_profiles():
     cattle = names.index('Domestic Cattle')
     assert s[3, cattle] < s[1, cattle]  # livestock thins out in dense cities
     assert profile_scores(rows, np.zeros(1), np.array([0.2]))[0, names.index('Domestic Dog')] == np.float32(0.5)
+
+
+def test_ice_caps_and_inland_ice():
+    # Greenland ice sheet, its east coast, Chemnitz, the Antarctic plateau and coast
+    lat, lng = np.array([72.0, 70.5, 50.83, -80.0, -66.8]), np.array([-40.0, -22.0, 12.92, 0.0, 110.6])
+    assert near_sea(lat, lng).tolist() == [False, True, False, False, True]
+    ice, inland = ice_mask(lat, lng, np.array([False, False, True, False, False]), np.zeros(5, np.float32))
+    assert ice.tolist() == [True, True, False, True, True] and inland.tolist() == [True, False, False, True, False]
+    # habitat cells count as ice from 90 % permanent snow and ice
+    ice, _ = ice_mask(lat[:3], lng[:3], np.ones(3, bool), np.array([0.95, 0.5, 0.0], np.float32))
+    assert ice.tolist() == [True, False, False]
+    cap_lat, cap_lng = ice_cap_cells(set(), res=2)
+    assert len(cap_lat) and (cap_lat > 59).all() and (cap_lat < 78.5).all() and not open_ocean(cap_lat, cap_lng).any()
