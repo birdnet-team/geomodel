@@ -145,6 +145,10 @@ jobs:
           name: export
           path: export
 
+      # The SavedModel was tested on Linux; TensorFlow is not installed here
+      - name: Leave out the SavedModel
+        run: rm -rf export/tf
+
       - name: Test (Core ML)
         working-directory: converter
         run: python test_geomodel.py -e ../export --model-dir "models/$CONVERTER_MODEL" --expect CoreML CML_fp16
