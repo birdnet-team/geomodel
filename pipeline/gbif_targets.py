@@ -1,7 +1,7 @@
 """Stage 3: count observer-days per species and per taxon group from the stage-1 records.
 
     python -m pipeline.gbif_targets data/gbif_map data/species.csv data/targets \\
-        [--effort naturalist|modeled|group] [--bird-source prefer-ebird|ebird|all]
+        [--effort naturalist|modeled|group] [--bird-source tiered|prefer-ebird|ebird|all]
         [--half-life 10] [--ref-year 2026] [--min-year 0] [--max-year 0] [--threads 8] [--mem 24GB]
 
 The unit of evidence is the **observer-day**: one observer, one date, one H3 cell at
@@ -34,13 +34,13 @@ Bird rates depend on how people report. On complete checklists (eBird) every
 species seen is listed; on platforms for single observations people tend to report
 notable birds (a sparrowhawk, a flock of bramblings) and leave out common ones, so
 an observer-day with only a sparrowhawk makes it look common. ``--bird-source ebird``
-counts birds (species and effort) from eBird's checklists only. ``prefer-ebird`` (the default) does
+counts birds (species and effort) from eBird's checklists only. ``prefer-ebird`` does
 so in every cell and week with at least ``--min-ebird`` eBird observer-days and uses
 all datasets elsewhere, so places with few eBird checklists keep their data. ``tiered``
-adds a middle step: where eBird is thin, birds come from eBird and the other list-like
-datasets (at least 15 bird records per observer-day, such as national checklist
-portals and bird atlases) if those reach ``--min-ebird`` observer-days, and from all
-datasets only where they do not. Species
+(the default) adds a middle step: where eBird is thin, birds come from eBird and the
+other list-like datasets (at least 15 bird records per observer-day, such as national
+checklist portals and bird atlases) if those reach ``--min-ebird`` observer-days, and
+from all datasets only where they do not. Species
 that eBird's dataset never reports (it leaves out sensitive species) keep their
 records from the other datasets everywhere.
 
@@ -109,7 +109,7 @@ def h3_parent_sql(res: int) -> str:
 
 
 def build(map_dir: str, species_csv: str, out_dir: str, *, half_life: float = 10.0, ref_year: int = 2026,
-          min_year: int = 0, max_year: int = 0, effort: str = 'naturalist', bird_source: str = 'prefer-ebird',
+          min_year: int = 0, max_year: int = 0, effort: str = 'naturalist', bird_source: str = 'tiered',
           min_ebird: int = 5, threads: int = 8, mem: str = '24GB', temp_limit: str = '300GB',
           limit_files: int = 0, name_evidence: str | None = None) -> None:
     import duckdb
@@ -301,10 +301,13 @@ def build(map_dir: str, species_csv: str, out_dir: str, *, half_life: float = 10
     nonbird_source = f"AND m.dataset_key <> '{EBIRD_DATASET}'" if effort in ('naturalist', 'modeled') else ''
     list_like = 'FALSE'
     if bird_source == 'tiered':
-        # datasets whose bird records come as lists: many species per observer-day
+        # datasets whose bird records come as lists: many species per observer-day (observer,
+        # date and cell, as in the counts; bulk uploads left out)
         con.execute(f"""CREATE TEMP TABLE list_like AS SELECT dataset_key FROM (
-            SELECT dataset_key, count(*) / count(DISTINCT ({observer}, year, month, day)) AS per_day
-            FROM read_parquet({files!r}) WHERE class_key = {AVES_CLASS_KEY} AND {where} GROUP BY dataset_key)
+            SELECT dataset_key,
+                   count(*) / count(DISTINCT ({observer}, {h3_parent_sql(H3_RES)}, year, month, day)) AS per_day
+            FROM read_parquet({files!r}) {not_bulk}
+            WHERE class_key = {AVES_CLASS_KEY} AND {where} GROUP BY dataset_key)
             WHERE per_day >= {LIST_LIKE} AND dataset_key <> '{EBIRD_DATASET}'""")
         print(f'list-like bird datasets (>= {LIST_LIKE} records per observer-day):',
               con.execute('SELECT count(*) FROM list_like').fetchone()[0], f'{time.time() - start:.0f} s', flush=True)
@@ -343,10 +346,13 @@ def build(map_dir: str, species_csv: str, out_dir: str, *, half_life: float = 10
         print(f'bird source {bird_source}: {con.execute("SELECT count(*) FROM od").fetchone()[0]} rows kept',
               flush=True)
 
+    # One observer-day counts once per species, also when the observer reported it to
+    # several datasets or under several species keys.
     con.execute(f"""COPY (
         SELECT cell, week, grp, birdnet_id, count(*) AS k, sum({weight})::FLOAT AS k_w,
                count(DISTINCT year) AS n_years, max(year) AS year_max
-        FROM od WHERE birdnet_id IS NOT NULL GROUP BY cell, week, grp, birdnet_id
+        FROM (SELECT DISTINCT cell, week, grp, birdnet_id, year, month, day, obs FROM od WHERE birdnet_id IS NOT NULL)
+        GROUP BY cell, week, grp, birdnet_id
     ) TO '{out}/species_res{H3_RES}.parquet' (FORMAT parquet, COMPRESSION zstd)""")
 
     # Effort: distinct observer-days per group. For birds this includes unmodeled
@@ -394,10 +400,11 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument('--effort', default='naturalist', choices=['naturalist', 'modeled', 'group'],
                         help='effort of non-bird species: all naturalist observer-days, naturalist '
                              'observer-days with a modeled species, or their own group')
-    parser.add_argument('--bird-source', default='prefer-ebird', choices=['prefer-ebird', 'tiered', 'ebird', 'all'],
+    parser.add_argument('--bird-source', default='tiered', choices=['tiered', 'prefer-ebird', 'ebird', 'all'],
                         help="birds from eBird where a cell and week has at least --min-ebird eBird "
-                             "observer-days and from every dataset elsewhere; tiered: list-like datasets in "
-                             "between; ebird: eBird's checklists only; all: every dataset")
+                             "observer-days, else from eBird and list-like datasets where those reach it, else "
+                             "from every dataset; prefer-ebird: without the middle step; ebird: eBird's "
+                             "checklists only; all: every dataset")
     parser.add_argument('--min-ebird', type=int, default=5, help='observer-days needed by prefer-ebird and tiered')
     parser.add_argument('--name-evidence', help='CSV (name, region, birdnet_id, n): records of a model species '
                         'in an H3 resolution-2 region that vote on what a reported name means there')

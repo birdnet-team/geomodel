@@ -94,8 +94,8 @@ The V4 release student:
 | `coord_harmonics` | 16 |
 | `week_harmonics` | 8 |
 | `film_dim` | 64 |
-| `species_bottleneck` | 288 |
-| parameters | 9.4 million in the exported graph (9.7 million with the unused habitat-prediction head kept in the checkpoint) |
+| `species_bottleneck` | 272 |
+| parameters | 9.3 million in the exported graph (9.6 million with the unused habitat-prediction head kept in the checkpoint) |
 | ONNX INT8 file | just under 10 MB |
 
 ## References

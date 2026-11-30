@@ -13,8 +13,8 @@ the species (``species_vocab``) and three things every export applies:
   scores (``model.io``), by default 0.3 % of checklists -> 0.1.
 * ``score_floor``: the exported model only sees where and when, so the
   population-dependent floors used in training become their value on empty land
-  (``floor`` in the ubiquitous file: humans 0.30, domestic animals 0.22-0.26).
-* ``score_cap``: domestic animals stay at or below their ``top`` (0.44-0.50), so they
+  (``floor`` in the ubiquitous file: humans 0.30, domestic animals 0.215-0.26).
+* ``score_cap``: domestic animals stay at or below their ``top`` (0.41-0.50), so they
   pass everywhere without topping the list.
 
 It also stores the eBird code and taxon group of every output (``codes``,

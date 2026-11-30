@@ -130,8 +130,8 @@ cell is rare there. This makes the bird rate close to eBird's checklist frequenc
 
 Records from platforms for single observations do not work that way: people tend to
 report notable birds (a sparrowhawk, a flock of bramblings) and leave out common
-ones, so an observer-day with only a sparrowhawk makes it look common. By default
-(`--bird-source prefer-ebird`) birds, species and effort alike, are counted from
+ones, so an observer-day with only a sparrowhawk makes it look common. With
+`--bird-source prefer-ebird`, birds, species and effort alike, are counted from
 eBird's checklists in every cell and week with at least five eBird observer-days
 (`--min-ebird`), and from all datasets elsewhere, so places with few checklists keep
 their data. Species that eBird's dataset never reports (it leaves out sensitive
@@ -141,13 +141,17 @@ detections in the [filter study](../evaluation/filter_study.md) from 1.0 to 0.8 
 and regular species hidden below 0.1 from 0.90 to 0.80 %. `--bird-source ebird`
 uses eBird's checklists only.
 
-`--bird-source tiered` adds a middle step for cells and weeks where eBird is thin:
+The default, `--bird-source tiered`, adds a middle step for cells and weeks where eBird is thin:
 birds come from eBird and the other list-like datasets, those with at least 15 bird
-records per observer-day (national checklist portals, bird atlases), if together
+records per observer-day (national checklist portals, bird atlases; records without
+an observer count per cell and date, bulk uploads aside), if together
 they reach `--min-ebird` observer-days, and from all datasets only where they do
 not. In rural eastern Germany, where single-observation platforms outnumber eBird
 two to seven times, they report the Common Blackbird on 2-9 % of observer-days
-against 37-66 % on eBird and 17-43 % on the national checklist portal.
+against 37-66 % on eBird and 17-43 % on the national checklist portal. Against
+`prefer-ebird`, the tiered source brings the student's rates of common breeding birds
+in eastern Germany closer to eBird (Common Nightingale in Lusatia 31 % instead of
+17 % of checklists, eBird 37 %) at the same filter study result.
 
 **Other species** use, with `--effort naturalist` (the default), all observer-days with any record
 of any taxon outside eBird's bird-only checklists. A frog's rate is then the share

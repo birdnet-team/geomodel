@@ -18,7 +18,7 @@ in-season weeks it scores >= 0.1. Then the species with the most leaking weeks
 (species with >= 100 off-season weeks); with ``--compare``, the species whose
 number of leaking weeks exceeds that of the reference model the most.
 
-Scores are app scores from ``model.io`` (the score curve, floors and caps of
+Scores are release scores from ``model.io`` (the score curve, floors and caps of
 release checkpoints; the default curve for students). Species are matched by
 eBird code: students carry their codes, checkpoints with BirdNET ids take them
 from ``--taxonomy`` (else from the benchmark's ``birdnet_id`` column), V3
@@ -62,7 +62,7 @@ class Model:
     codes: list[str]
 
     def scores(self, lat: float, lng: float, columns: np.ndarray, weeks: np.ndarray = WEEKS) -> np.ndarray:
-        """[len(columns), len(weeks)] app scores at one place."""
+        """[len(columns), len(weeks)] scores at one place."""
         n = len(weeks)
         return self.predictor.scores([lat] * n, [lng] * n, weeks, columns=columns).T
 

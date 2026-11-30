@@ -18,7 +18,7 @@
 ## What the project is
 
 The model predicts, for (latitude, longitude, week 1-48), a score per species of the
-BirdNET taxonomy. BirdNET apps use it to filter audio detections. The score follows the
+BirdNET taxonomy. It filters the detections of the BirdNET audio models. The score follows the
 encounter rate (share of checklists or observer-days that record the species),
 mapped through a score curve (rate 0.003 -> score 0.1). Humans always pass,
 domestic animals stay mid-range. Every output is a BirdNET id.

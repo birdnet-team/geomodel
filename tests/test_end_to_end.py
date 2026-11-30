@@ -202,14 +202,18 @@ def test_tiered_bird_source(tmp_path):
     """--bird-source tiered: where eBird is thin, birds come from eBird plus list-like datasets
     (many species per observer-day) if those reach --min-ebird observer-days; incidental datasets drop out there."""
     rows = []
-    def add(obs, day, dataset, keys):
+    def add(obs, day, dataset, keys, cls='212'):
         for k in keys:
-            rows.append([obs, '', '1', '2021', '5', str(day), '50.8000', '12.9000', '', dataset, 'false', '212', str(k)])
+            rows.append([obs, '', '1', '2021', '5', str(day), '50.8000', '12.9000', '', dataset, 'false', cls, str(k)])
     add('e1', 8, EBIRD, [101, 102])                                # one eBird observer-day: below --min-ebird 2
     add('a1', 9, 'atlas', [101, 102] + list(range(1000, 1016)))    # list-like: 18 bird records per observer-day
     add('a2', 10, 'atlas', [101, 102] + list(range(1000, 1016)))
     for i, day in enumerate((11, 12, 13)):
         add(f'i{i}', day, 'inat', [102])                           # incidental: one record per observer-day
+    add('a1', 9, 'atlas', [201], cls='359')                        # the same mammal, observer and day in two datasets
+    add('a1', 9, 'inat', [201], cls='359')
+    for i in range(20):  # a dataset without observer names: 20 single records on one date, one of them here
+        rows.append(['', '', '1', '2021', '5', '14', f'{50.8 - 2 * i:.4f}', '12.9000', '', 'museum', 'false', '212', '101'])
     (tmp_path / 'occ.txt').write_text('\t'.join(COLUMNS) + '\n' + '\n'.join('\t'.join(r) for r in rows) + '\n')
     pd.DataFrame([dict(birdnet_id=b, scientific_name=f'Species {b}', common_name=f'Species {b}', taxon_group=g,
                        ebird_code=c, gbif_key=k, how='gbif_id') for k, _, b, g, c, _, _ in SPECIES]
@@ -224,9 +228,14 @@ def test_tiered_bird_source(tmp_path):
             '--bird-source', source, '--min-ebird', '2', '--threads', '1', '--mem', '1GB')
         e = pd.read_parquet(f'{tmp_path}/{source}/effort_res5.parquet')
         sp = pd.read_parquet(f'{tmp_path}/{source}/species_res5.parquet')
-        got[source] = (int(e[e.grp == 'Aves'].n.sum()), int(sp[sp.birdnet_id == 'BN00002'].k.sum()))
-    assert got['prefer-ebird'] == (6, 6)  # eBird too thin: every dataset
-    assert got['tiered'] == (3, 3)        # eBird + atlas lists; the incidental days are left out
+        home = sp[sp.birdnet_id == 'BN00002'].cell.iloc[0]
+        here = e[(e.grp == 'Aves') & (e.cell == home)]
+        got[source] = (int(here.n.sum()), int(sp[sp.birdnet_id == 'BN00002'].k.sum()),
+                       int(sp[sp.birdnet_id == 'BN20001'].k.sum()))
+        j = sp.merge(e, on=['cell', 'week', 'grp'])
+        assert (j.k <= j.n).all()
+    assert got['prefer-ebird'] == (7, 6, 1)  # eBird too thin: every dataset; the mammal's observer-day counts once
+    assert got['tiered'] == (3, 3, 1)        # eBird + atlas lists; incidental and museum records are left out
 
 
 def test_species_matched_by_reported_name(tmp_path):

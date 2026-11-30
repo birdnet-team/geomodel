@@ -20,7 +20,7 @@ import torch.nn.functional as F
 
 @dataclass
 class EncounterLoss:
-    c: float = 15.0
+    c: float = 40.0
 
     def __call__(self, logits: torch.Tensor, target: torch.Tensor, mask: torch.Tensor,
                  effort: torch.Tensor) -> torch.Tensor:

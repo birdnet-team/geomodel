@@ -138,11 +138,12 @@ def test_habitat_week_climate():
     import torch
     from model.io import climate_columns, habitat_embedding, habitat_mlp
     names = [f'tavg_{m:02d}' for m in range(1, 13)] + [f'prec_{m:02d}' for m in range(1, 13)] + ['elev']
-    mean, std = np.full(25, 100.0, np.float32), np.full(25, 50.0, np.float32)
+    mean, std = np.full(26, 100.0, np.float32), np.full(26, 50.0, np.float32)  # has-habitat flag first
     clim = climate_columns(names, mean, std)
-    env = habitat_mlp(25, 8, week_harmonics=0, climate=clim)
-    x = torch.zeros(2, 25)
-    x[:, 6] = 2.0  # July much warmer than the other months (normalized units)
+    assert clim['tavg_idx'][0] == 1 and clim['prec_idx'][11] == 24
+    env = habitat_mlp(26, 8, week_harmonics=0, climate=clim)
+    x = torch.zeros(2, 26)
+    x[:, 7] = 2.0  # July much warmer than the other months (normalized units)
     july, january = env._week_climate(x, torch.tensor([27., 27.])), env._week_climate(x, torch.tensor([3., 3.]))
     assert (july[:, 0] > january[:, 0]).all()  # the week's temperature follows the monthly column
     assert torch.allclose(env._week_climate(x[:1], torch.tensor([27.])), july[:1])  # no dependence on the batch

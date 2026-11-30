@@ -11,7 +11,7 @@ Three kinds of checkpoint exist:
 
 Teachers and students predict an **encounter rate**: the share of observer-days
 (or checklists) that report the species. Releases turn the rate into a **score**
-with the score curve, which is what apps threshold::
+with the score curve, which is what a filter thresholds::
 
     logit(score) = logit(anchor) + steepness * (log10(rate) - log10(f0))
 
@@ -56,13 +56,13 @@ def curve_terms(curve: dict, per_species: bool = True):
 
 
 def rate_to_score(rate: np.ndarray, curve: dict = DEFAULT_CURVE) -> np.ndarray:
-    """Encounter rate -> app score."""
+    """Encounter rate -> score."""
     gain, offset = curve_terms(curve)
     return _sigmoid(offset + gain * np.log(np.clip(rate, 1e-12, 1.0)))
 
 
 def score_to_rate(score: np.ndarray, curve: dict = DEFAULT_CURVE) -> np.ndarray:
-    """App score -> encounter rate (inverse of ``rate_to_score``; common anchor only)."""
+    """Score -> encounter rate (inverse of ``rate_to_score``; common anchor only)."""
     gain, offset = curve_terms(curve, per_species=False)
     score = np.clip(score, 1e-12, 1 - 1e-12)
     return np.exp((np.log(score / (1 - score)) - offset) / gain)
@@ -132,8 +132,12 @@ class HabitatSeason(nn.Sequential):
 
 
 def climate_columns(feature_names: list[str], mean, std) -> dict:
-    """Indices of tavg_01..12 and prec_01..12 among the habitat features, for ``habitat_mlp(climate=...)``."""
-    pos = {n: i for i, n in enumerate(feature_names)}
+    """Indices of tavg_01..12 and prec_01..12 in the feature arrays, for ``habitat_mlp(climate=...)``.
+
+    ``feature_names`` names the habitat columns; the feature arrays (and ``mean``, ``std``)
+    start with the has-habitat flag, so each column sits one place further.
+    """
+    pos = {n: i + 1 for i, n in enumerate(feature_names)}
     return dict(tavg_idx=[pos[f'tavg_{m:02d}'] for m in range(1, 13)], prec_idx=[pos[f'prec_{m:02d}'] for m in range(1, 13)],
                 mean=np.asarray(mean, np.float32), std=np.asarray(std, np.float32))
 
@@ -218,7 +222,7 @@ class Predictor:
         return _sigmoid(self.logits(lat, lng, week, features))
 
     def scores(self, lat, lng, week, features=None, columns: Sequence[int] | None = None) -> np.ndarray:
-        """App scores: the curve applied to rates, then floors and caps (release checkpoints).
+        """Scores: the curve applied to rates, then floors and caps (release checkpoints).
 
         ``columns`` limits the result to those outputs, in that order.
         """

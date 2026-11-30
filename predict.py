@@ -6,7 +6,7 @@
 
 Weeks run from 1 to 48, four per month (days 1-7, 8-14, 15-21, 22-end).
 
-Scores are what the apps use: for V4 releases the encounter rate mapped through
+Scores are what a filter thresholds: for V4 releases the encounter rate mapped through
 the score curve, with the floors and caps of humans and domestic animals applied.
 A score of 0.1 corresponds to a species reported on about 0.3 % of checklists.
 
@@ -112,7 +112,7 @@ def main(argv=None) -> None:
     p.add_argument('checkpoint', help='release checkpoint (package.py), student or V3 release')
     p.add_argument('--lat', type=float)
     p.add_argument('--lon', type=float)
-    p.add_argument('--week', type=int, help='1-48, or -1 for the whole year')
+    p.add_argument('--week', type=int, help='1-48, or 0 or -1 for the whole year')
     p.add_argument('--top-k', type=int, default=100, help='show at most this many species')
     p.add_argument('--threshold', type=float, default=0.1, help='show species scoring at least this')
     p.add_argument('--common-species', type=int, metavar='N', help='build a list of N common species instead')
