@@ -1,7 +1,7 @@
 import numpy as np
 import torch
 
-from distill import envelope_mask, fill_gaps, quantize_weights, season_limits
+from distill import effort_free, envelope_mask, fill_gaps, quantize_weights, season_limits
 from model.model import create_model
 from training.data import HELD_OUT, TRAIN, VALIDATION, TrainingData
 from training.ocean import antarctic_cells, ice_cap_cells, ice_mask, marine_species, near_sea, open_ocean
@@ -77,6 +77,15 @@ def test_season_limits():
     assert north[0, 1] == 90                              # week 2: its record is the northernmost
     assert north[0, 35] == 90                             # no records in weeks 34-38: no limit
     assert north[1, 21] == 90 and south[1, 21] == -90     # the resident's records are the group's extremes
+    # with a count threshold: week 22 sees all five summer records (weeks 20-24), week 21 only four
+    north, _ = season_limits(d, margin=1, min_rows=1, min_count=5)
+    assert north[0, 21] == 52 and north[0, 20] == 90
+
+    d.cell_lng = np.array([179.5, 10.5, 10.5], np.float32)
+    dark = effort_free(d).numpy()
+    assert not dark[21, 140, 359] and not dark[21, 141, 0]  # the bin of 50.5 N 179.5 E and its neighbour across 180
+    assert dark[21, 120, 359] and dark[21, 142, 357]        # 30.5 N; two bins away
+    assert not dark[0, 160, 190] and dark[10, 140, 359]      # resident all year; summer records only in weeks 20-24
 
 
 def test_open_ocean_and_marine_species(tiny_training_file):

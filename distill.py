@@ -88,6 +88,12 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument('--season-envelope', type=float, default=0.0,
                    help='limit each species to the latitudes its records reach in the week (+-2 weeks) plus '
                         'this margin in degrees, where its group\'s records reach further (0 = off)')
+    p.add_argument('--season-min-count', type=int, default=0,
+                   help='with --season-envelope: the latitudes reached are the outermost one-degree bands with at least '
+                        'this many records of the species (0 = the 1 %% and 99 %% quantiles of its records)')
+    p.add_argument('--season-dark', action='store_true',
+                   help='with --season-envelope: limit only where no records of any group lie within one degree '
+                        'in the week (+-2 weeks), so the limit never overrides observations')
     p.add_argument('--score-weight', type=float, default=0.0,
                    help='weight of a second loss on the scores (score curve applied to both rates), which '
                         'counts errors at low rates on the scale a filter line uses (0 = off)')
@@ -158,11 +164,13 @@ def envelope_mask(data: TrainingData, radius: int, skip_cells: np.ndarray | None
 
 
 def season_limits(data: TrainingData, margin: float, min_rows: int = 200, q: float = 0.01,
-                  skip_cells: np.ndarray | None = None) -> tuple[torch.Tensor, torch.Tensor]:
+                  skip_cells: np.ndarray | None = None, min_count: int = 0) -> tuple[torch.Tensor, torch.Tensor]:
     """``(north, south)``, each ``[species, 48]``: the latitudes a species' target is limited to in each week.
 
     The limit is the ``1 - q`` (``q``) quantile of the latitudes of the species' records in the
-    week and two weeks on each side, plus (minus) ``margin`` degrees. It is set only where the
+    week and two weeks on each side, plus (minus) ``margin`` degrees; with ``min_count`` it is
+    instead the northernmost (southernmost) one-degree band with at least ``min_count`` such
+    records, so single stray records do not set it and thin range edges stay in. It is set only where the
     species has at least ``min_rows`` records in those weeks and the records of its group reach
     beyond it in the same weeks: no limit where observers do not go further. Elsewhere north is
     90 and south -90.
@@ -191,13 +199,34 @@ def season_limits(data: TrainingData, margin: float, min_rows: int = 200, q: flo
         h = hist[i:i + 500].astype(np.float64)
         total = h.sum(2)
         cum = np.cumsum(h, 2) / np.maximum(total, 1)[..., None]
-        hi = np.argmax(cum >= 1 - q, axis=2) - 90 + 1.0 + margin
-        lo = np.argmax(cum > q, axis=2) - 90.0 - margin
+        if min_count:
+            dense = h >= min_count
+            hi = 179 - np.argmax(dense[:, :, ::-1], axis=2) - 90 + 1.0 + margin
+            lo = np.argmax(dense, axis=2) - 90.0 - margin
+            total = np.where(dense.any(2), total, 0)
+        else:
+            hi = np.argmax(cum >= 1 - q, axis=2) - 90 + 1.0 + margin
+            lo = np.argmax(cum > q, axis=2) - 90.0 - margin
         grp = data.species_group[i:i + 500]
         ok = total >= min_rows
         north[i:i + 500] = np.where(ok & (hi < g_top[grp]), hi, 90.0)
         south[i:i + 500] = np.where(ok & (lo > g_bot[grp]), lo, -90.0)
     return torch.from_numpy(north), torch.from_numpy(south)
+
+
+def effort_free(data: TrainingData, skip_cells: np.ndarray | None = None) -> torch.Tensor:
+    """``[48, 180, 360]`` True where no row of any group lies in the one-degree bin or its eight
+    neighbours in the week or two weeks on each side."""
+    use = np.ones(len(data.row_cell), bool) if skip_cells is None else ~skip_cells[data.row_cell]
+    cells = data.row_cell[use]
+    lat_bin = np.clip((data.cell_lat[cells] + 90).astype(np.int64), 0, 179)
+    lng_bin = np.clip((data.cell_lng[cells] + 180).astype(np.int64), 0, 359)
+    rows = np.bincount((data.row_week[use].astype(np.int64) - 1) * 64800 + lat_bin * 360 + lng_bin,
+                       minlength=48 * 64800).reshape(48, 180, 360)
+    rows = sum(np.roll(rows, k, 0) for k in (-2, -1, 0, 1, 2))
+    rows = np.pad(rows, ((0, 0), (1, 1), (0, 0)))  # latitude does not wrap, longitude does
+    rows = sum(np.roll(np.roll(rows, a, 1), b, 2) for a in (-1, 0, 1) for b in (-1, 0, 1))[:, 1:-1]
+    return torch.from_numpy(rows == 0)
 
 
 def fill_gaps(inside: np.ndarray, max_gap: int) -> np.ndarray:
@@ -306,20 +335,24 @@ def main(argv=None) -> None:
     pool_feat = torch.from_numpy(features).to(device)
     n_pool = len(pool_lat)
 
+    lat_bin = torch.clamp((pool_lat + 90).long(), 0, 179)
+    lng_bin = torch.clamp((pool_lng + 180).long(), 0, 359)
     envelope = None
     if args.envelope:
         envelope = envelope_mask(data, args.envelope, skip).to(device)
-        lat_bin = torch.clamp((pool_lat + 90).long(), 0, 179)
-        lng_bin = torch.clamp((pool_lng + 180).long(), 0, 359)
         print(f'envelope {args.envelope}°: {envelope.float().mean().item() * 100:.1f} % of (species, bin) inside', flush=True)
 
-    north = south = None
+    north = south = dark = None
     if args.season_envelope:
-        north, south = season_limits(data, args.season_envelope, skip_cells=skip)
+        north, south = season_limits(data, args.season_envelope, skip_cells=skip, min_count=args.season_min_count)
         north, south = north.to(device), south.to(device)
         limited = (north < 90) | (south > -90)
         print(f'season envelope {args.season_envelope:g}°: {limited.float().mean().item() * 100:.1f} % of '
               f'(species, week) limited, {int(limited.any(1).sum())} species', flush=True)
+        if args.season_dark:
+            dark = effort_free(data, skip).to(device)
+            share = dark[:, lat_bin, lng_bin].float().mean().item()
+            print(f'season envelope only without records nearby: {share * 100:.1f} % of (pool cell, week)', flush=True)
 
     species, codes = list(data.species), list(data.codes)
     floor_cols, floor_rates = [], None
@@ -362,7 +395,10 @@ def main(argv=None) -> None:
             if north is not None:
                 w = week.long() - 1
                 la = pool_lat[i][:, None]
-                target = target * ((la <= north[:, w].T) & (la >= south[:, w].T))
+                inside = (la <= north[:, w].T) & (la >= south[:, w].T)
+                if dark is not None:
+                    inside = inside | ~dark[w, lat_bin[i], lng_bin[i]][:, None]
+                target = target * inside
             if sea is not None:
                 target = torch.where(sea[i][:, None] & ~marine[None], torch.zeros_like(target), target)
                 target = torch.where(inland[i][:, None], torch.zeros_like(target), target)
