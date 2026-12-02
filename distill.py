@@ -83,6 +83,10 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument('--batch-size', type=int, default=2048)
     p.add_argument('--lr', type=float, default=1e-3)
     p.add_argument('--seed', type=int, default=0)
+    p.add_argument('--focus', type=float, default=0.0,
+                   help='share of samples drawn by observation effort instead of uniformly over the pool (0 = uniform)')
+    p.add_argument('--focus-power', type=float, default=0.5,
+                   help='with --focus: sampling weight = lists per training cell to this power')
     # targets
     p.add_argument('--envelope', type=int, default=4, help='range envelope radius in degrees (0 = off)')
     p.add_argument('--ubiquitous', default='data/ubiquitous.csv',
@@ -338,6 +342,19 @@ def main(argv=None) -> None:
     pool_lng = torch.from_numpy(lng_all).to(device)
     pool_feat = torch.from_numpy(features).to(device)
     n_pool = len(pool_lat)
+    pool_cdf = None
+    if args.focus:
+        # Mix uniform sampling with sampling by observation effort (lists per training cell, to
+        # --focus-power); the land habitat cells come first in the pool, then the training cells.
+        lists = np.bincount(data.row_cell, weights=data.row_n.astype(np.float64), minlength=len(data.cell_lat))
+        effort = np.zeros(n_pool)
+        effort[len(habitat):len(habitat) + len(lists)] = lists ** args.focus_power
+        p = (1 - args.focus) / n_pool + args.focus * effort / effort.sum()
+        pool_cdf = np.cumsum(p)
+        pool_cdf /= pool_cdf[-1]
+        top = np.sort(p)[::-1]
+        print(f'focus {args.focus:g} (power {args.focus_power:g}): the 3 % most sampled pool cells get '
+              f'{top[:int(0.03 * n_pool)].sum() * 100:.1f} % of samples', flush=True)
 
     lat_bin = torch.clamp((pool_lat + 90).long(), 0, 179)
     lng_bin = torch.clamp((pool_lng + 180).long(), 0, 359)
@@ -390,7 +407,10 @@ def main(argv=None) -> None:
     student.train()
     running = 0.0
     for step in range(1, args.steps + 1):
-        i = torch.from_numpy(rng.integers(0, n_pool, args.batch_size)).to(device)
+        if pool_cdf is None:
+            i = torch.from_numpy(rng.integers(0, n_pool, args.batch_size)).to(device)
+        else:
+            i = torch.from_numpy(np.minimum(np.searchsorted(pool_cdf, rng.random(args.batch_size)), n_pool - 1)).to(device)
         week = torch.from_numpy(rng.integers(1, 49, args.batch_size).astype(np.float32)).to(device)
         with torch.no_grad():
             target = torch.sigmoid(net.species_head(net.encoder(pool_lat[i], pool_lng[i], week)
