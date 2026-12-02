@@ -24,6 +24,12 @@ Locations that return identical lists (several points in one region) are merged 
 one cell at the mean of their coordinates. eBird codes are matched to BirdNET ids
 through `species.csv`; codes without a match are counted and dropped.
 
+Some species are split in eBird but kept whole in the BirdNET taxonomy, for example
+Australasian Swamphen within Purple Swamphen. `data/ebird_lumps.csv` maps the codes of
+these split species to the BirdNET species that covers them (`--lumps`). Their
+frequencies are added up, capped at 1, because the split species rarely share a
+checklist. Without the table, a Purple Swamphen in New Zealand would count as absent.
+
 ## Output
 
 | file | columns |

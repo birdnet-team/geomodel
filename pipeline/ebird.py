@@ -30,6 +30,12 @@ Outputs (parquet):
 Only positive frequencies are stored; a species absent from a cell-week with
 checklists is an observed zero. eBird codes are matched to BirdNET ids through the
 stage-2 species table; codes without a match are counted and dropped.
+
+Where eBird splits a species that the BirdNET taxonomy keeps whole, the split
+species' codes count for the BirdNET species (``data/ebird_lumps.csv``: ebird_code,
+birdnet_id). Without this, Australasian Swamphen lists would be zeros for Purple
+Swamphen. Codes that meet in one BirdNET species add up (capped at 1): the split
+species rarely share a checklist.
 """
 
 from __future__ import annotations
@@ -73,13 +79,24 @@ def read_responses(directory: str, keep_empty: bool = False) -> dict[str, dict]:
     return cells
 
 
-def parse(directory: str, species_csv: str, prefix: str) -> None:
+def read_lumps(path: str | None) -> dict[str, str]:
+    """eBird code -> BirdNET id for species eBird splits and the BirdNET taxonomy keeps whole."""
+    if not path:
+        return {}
+    import csv
+    with open(path, newline='', encoding='utf-8') as f:
+        return {r['ebird_code']: r['birdnet_id'] for r in csv.DictReader(f)}
+
+
+def parse(directory: str, species_csv: str, prefix: str, lumps: str | None = None) -> None:
     import pyarrow as pa
     import pyarrow.parquet as pq
 
     from pipeline.taxonomy import read_species
 
     by_code = {r['ebird_code']: r['birdnet_id'] for r in read_species(species_csv) if r['ebird_code']}
+    for code, birdnet_id in read_lumps(lumps).items():
+        by_code.setdefault(code, birdnet_id)
     cells = read_responses(directory)
     c_cols: dict[str, list] = collections.defaultdict(list)
     unmatched: collections.Counter = collections.Counter()
@@ -110,9 +127,15 @@ def parse(directory: str, species_csv: str, prefix: str) -> None:
                 continue
             codes = np.array(cell['codes'], object)[known]
             values = cell['values'][known]  # [species, 48], percent
+            ids = np.array([by_code[c] for c in codes], object)
+            if len(set(ids)) < len(ids):  # split species of one BirdNET species: add up, first code kept
+                uniq, first, inverse = np.unique(ids, return_index=True, return_inverse=True)
+                summed = np.zeros((len(uniq), N_WEEKS), np.float32)
+                np.add.at(summed, inverse, values)
+                ids, codes, values = uniq, codes[first], np.minimum(summed, 100)
             species, week = np.nonzero(values > 0)
             batch['cell_id'].append(np.full(len(week), cell_id, object))
-            batch['birdnet_id'].append(np.array([by_code[c] for c in codes], object)[species])
+            batch['birdnet_id'].append(ids[species])
             batch['ebird_code'].append(codes[species])
             batch['week'].append((week + 1).astype(np.int8))
             batch['freq'].append(values[species, week] / 100)
@@ -132,8 +155,10 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument('responses', help='directory with *.jsonl.gz frequency responses')
     parser.add_argument('species_csv', help='stage-2 species table (eBird codes -> BirdNET ids)')
     parser.add_argument('prefix', help='output prefix; writes PREFIX_cells.parquet and PREFIX_freq.parquet')
+    parser.add_argument('--lumps', default='data/ebird_lumps.csv',
+                        help="eBird codes of split species -> the BirdNET species that covers them ('' for none)")
     args = parser.parse_args(argv)
-    parse(args.responses, args.species_csv, args.prefix)
+    parse(args.responses, args.species_csv, args.prefix, args.lumps)
 
 
 if __name__ == '__main__':

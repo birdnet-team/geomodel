@@ -98,6 +98,26 @@ def test_ebird_parse_merges_identical_responses(tmp_path):
     assert np.isclose(freq_table.freq.iloc[0], 0.5)
 
 
+def test_ebird_parse_adds_split_species(tmp_path):
+    responses = tmp_path / 'responses'
+    responses.mkdir()
+    freq = [{'speciesCode': 'purswa1', 'frequencies': [10.0] * 48},
+            {'speciesCode': 'purswa6', 'frequencies': [30.0] * 48},
+            {'speciesCode': 'purswa3', 'frequencies': [80.0] * 48}]
+    with gzip.open(responses / 'part.jsonl.gz', 'wt') as f:
+        f.write(json.dumps(dict(lat=-37.0, lng=175.0, resp=dict(numCompleteChecklists=[10] * 48, frequencies=freq))) + '\n')
+    species = tmp_path / 'species.csv'
+    species.write_text('birdnet_id,scientific_name,common_name,taxon_group,ebird_code,gbif_key,how\n'
+                       'BN08117,Porphyrio porphyrio,Purple Swamphen,Aves,purswa1,1,gbif_id\n')
+    lumps = tmp_path / 'lumps.csv'
+    lumps.write_text('ebird_code,ebird_name,birdnet_id,birdnet_name\n'
+                     'purswa6,Australasian Swamphen,BN08117,Purple Swamphen\n')
+    ebird.parse(str(responses), str(species), str(tmp_path / 'bench'), str(lumps))
+    freq_table = pd.read_parquet(tmp_path / 'bench_freq.parquet')
+    assert set(freq_table.birdnet_id) == {'BN08117'} and len(freq_table) == 48  # purswa3 not listed: dropped
+    assert np.allclose(freq_table.freq, 0.4) and set(freq_table.ebird_code) == {'purswa1'}
+
+
 def test_dataset_takes_groups_from_targets(tmp_path):
     import duckdb
     import h3
