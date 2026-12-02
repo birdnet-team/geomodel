@@ -32,9 +32,11 @@ Three options change the teacher's targets:
   open-ocean training cells) keep their rates, so land species do not spill offshore
   or onto the ice; on ice more than 50 km from the sea no species does.
 
-``--pool-km R`` averages the teacher's rate over the cell and 6 points R km around it
-before these rules apply. At one point the teacher follows the local habitat, and a
-species of a wetland or coast a few km away can fall below the filter line there.
+``--pool-km R`` fits the student to the teacher's mean rate over the cell and 6 points
+R km around it, before these rules apply. At one point the teacher follows the local
+habitat, and a species of a wetland or coast a few km away can fall below the filter line
+there. Each sample takes the teacher at one of the 7 points, drawn at random; BCE is
+linear in the target, so the expected loss is that of the mean.
 
 ``--holdout-km`` leaves records near benchmark cells out of the envelope and the
 marine species, for a strictly spatial test with a teacher trained the same way.
@@ -107,8 +109,8 @@ def parse_args(argv=None) -> argparse.Namespace:
                    help='with --season-envelope: limit only where no records of any group lie within one degree '
                         'in the week (+-2 weeks), so the limit never overrides observations')
     p.add_argument('--pool-km', type=float, default=0.0,
-                   help='target = mean teacher rate over the cell and 6 points this many km around it, each with '
-                        'the habitat of the pool cell it falls in (0 = the cell alone)')
+                   help='fit the mean teacher rate over the cell and 6 points this many km around it, each with '
+                        'the habitat of the pool cell it falls in; one point drawn per sample (0 = the cell alone)')
     p.add_argument('--score-weight', type=float, default=0.0,
                    help='weight of a second loss on the scores (score curve applied to both rates), which '
                         'counts errors at low rates on the scale a filter line uses (0 = off)')
@@ -437,14 +439,18 @@ def main(argv=None) -> None:
             i = torch.from_numpy(np.minimum(np.searchsorted(pool_cdf, rng.random(args.batch_size)), n_pool - 1)).to(device)
         week = torch.from_numpy(rng.integers(1, 49, args.batch_size).astype(np.float32)).to(device)
         with torch.no_grad():
-            target = torch.sigmoid(net.species_head(net.encoder(pool_lat[i], pool_lng[i], week)
-                                                    + habitat_embedding(env, pool_feat[i], week)))
+            t_lat, t_lng, t_feat = pool_lat[i], pool_lng[i], pool_feat[i]
             if ring is not None:
-                for a in range(6):
-                    j = ring[i, a]
-                    target += torch.sigmoid(net.species_head(net.encoder(ring_lat[i, a], ring_lng[i, a], week)
-                                                             + habitat_embedding(env, pool_feat[j], week)))
-                target /= 7
+                # one of the 7 points per sample: BCE is linear in the target, so the expected loss
+                # is that of the 7-point mean at the cost of one teacher pass
+                a = torch.from_numpy(rng.integers(0, 7, args.batch_size)).to(device)
+                away = a > 0
+                k = (a - 1).clamp_min(0)
+                t_lat = torch.where(away, ring_lat[i, k], t_lat)
+                t_lng = torch.where(away, ring_lng[i, k], t_lng)
+                t_feat = torch.where(away[:, None], pool_feat[ring[i, k]], t_feat)
+            target = torch.sigmoid(net.species_head(net.encoder(t_lat, t_lng, week)
+                                                    + habitat_embedding(env, t_feat, week)))
             if envelope is not None:
                 target = target * envelope[:, lat_bin[i], lng_bin[i]].T
             if north is not None:
