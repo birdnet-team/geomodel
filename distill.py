@@ -32,6 +32,10 @@ Three options change the teacher's targets:
   open-ocean training cells) keep their rates, so land species do not spill offshore
   or onto the ice; on ice more than 50 km from the sea no species does.
 
+``--pool-km R`` averages the teacher's rate over the cell and 6 points R km around it
+before these rules apply. At one point the teacher follows the local habitat, and a
+species of a wetland or coast a few km away can fall below the filter line there.
+
 ``--holdout-km`` leaves records near benchmark cells out of the envelope and the
 marine species, for a strictly spatial test with a teacher trained the same way.
 
@@ -102,6 +106,9 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument('--season-dark', action='store_true',
                    help='with --season-envelope: limit only where no records of any group lie within one degree '
                         'in the week (+-2 weeks), so the limit never overrides observations')
+    p.add_argument('--pool-km', type=float, default=0.0,
+                   help='target = mean teacher rate over the cell and 6 points this many km around it, each with '
+                        'the habitat of the pool cell it falls in (0 = the cell alone)')
     p.add_argument('--score-weight', type=float, default=0.0,
                    help='weight of a second loss on the scores (score curve applied to both rates), which '
                         'counts errors at low rates on the scale a filter line uses (0 = off)')
@@ -338,6 +345,23 @@ def main(argv=None) -> None:
         print(f'ocean: {len(sea_lat) - len(ice_lat)} open-ocean, {len(ice_lat) - len(cap_lat)} Antarctic and '
               f'{len(cap_lat)} ice-cap cells added, {int(sea.sum())} pool cells at sea or on ice, {int(far.sum())} of them '
               f'inland ice, {int(marine.sum())} marine species', flush=True)
+    ring = None
+    if args.pool_km:
+        # pool index of the cell under each of 6 points pool_km around every pool cell (itself where none)
+        first = {}
+        for k, h in enumerate(pool_hex):
+            first.setdefault(h, k)
+        angle = np.arange(6) * np.pi / 3
+        deg = args.pool_km / 111.2
+        la = np.clip(lat_all[:, None] + deg * np.sin(angle), -89.9, 89.9).astype(np.float32)
+        ln = ((lng_all[:, None] + deg * np.cos(angle) / np.maximum(np.cos(np.radians(lat_all)), 0.05)[:, None]
+               + 180) % 360 - 180).astype(np.float32)
+        ring = np.array([[first.get(h3.latlng_to_cell(float(x), float(y), 5), k) for x, y in zip(la[k], ln[k])]
+                         for k in range(len(lat_all))], np.int64)
+        ring_lat, ring_lng = torch.from_numpy(la).to(device), torch.from_numpy(ln).to(device)
+        print(f'pool {args.pool_km:g} km: {(ring != np.arange(len(ring))[:, None]).mean() * 100:.1f} % of the '
+              f'points fall in another pool cell', flush=True)
+        ring = torch.from_numpy(ring).to(device)
     pool_lat = torch.from_numpy(lat_all).to(device)
     pool_lng = torch.from_numpy(lng_all).to(device)
     pool_feat = torch.from_numpy(features).to(device)
@@ -415,6 +439,12 @@ def main(argv=None) -> None:
         with torch.no_grad():
             target = torch.sigmoid(net.species_head(net.encoder(pool_lat[i], pool_lng[i], week)
                                                     + habitat_embedding(env, pool_feat[i], week)))
+            if ring is not None:
+                for a in range(6):
+                    j = ring[i, a]
+                    target += torch.sigmoid(net.species_head(net.encoder(ring_lat[i, a], ring_lng[i, a], week)
+                                                             + habitat_embedding(env, pool_feat[j], week)))
+                target /= 7
             if envelope is not None:
                 target = target * envelope[:, lat_bin[i], lng_bin[i]].T
             if north is not None:
