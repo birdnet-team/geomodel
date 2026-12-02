@@ -81,7 +81,8 @@ def main(argv=None) -> None:
         n_species=len(species), n_env_features=env_outputs(ckpt['state']), model_scale=train_args['scale'],
         coord_harmonics=train_args.get('harmonics', 16), week_harmonics=train_args.get('week_harmonics', 8),
         habitat_head=bool(train_args.get('habitat_head')), species_bottleneck=train_args.get('bottleneck'),
-        film_dim=train_args.get('film'))
+        film_dim=train_args.get('film'), encoder_blocks=train_args.get('encoder_blocks'),
+        species_head_blocks=train_args.get('head_blocks'))
     release = dict(
         model_config=config, model_state_dict=ckpt['state'],
         species_vocab=dict(species_to_idx={s: i for i, s in enumerate(species)},

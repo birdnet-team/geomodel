@@ -163,7 +163,8 @@ def student_from_args(n_species: int, args: dict, n_env_features: int = 1) -> Bi
         n_species=n_species, n_env_features=n_env_features, model_scale=args['scale'],
         coord_harmonics=args.get('harmonics', 16), week_harmonics=args.get('week_harmonics', 8),
         habitat_head=bool(args.get('habitat_head')), species_bottleneck=args.get('bottleneck'),
-        film_dim=args.get('film'))
+        film_dim=args.get('film'), encoder_blocks=args.get('encoder_blocks'),
+        species_head_blocks=args.get('head_blocks'))
 
 
 def model_from_config(config: dict) -> BirdNETGeoModel:
@@ -172,7 +173,8 @@ def model_from_config(config: dict) -> BirdNETGeoModel:
         n_species=config['n_species'], n_env_features=config['n_env_features'],
         model_scale=config.get('model_scale', 1.0), coord_harmonics=config.get('coord_harmonics', 8),
         week_harmonics=config.get('week_harmonics', 4), habitat_head=config.get('habitat_head', False),
-        species_bottleneck=config.get('species_bottleneck'), film_dim=config.get('film_dim'))
+        species_bottleneck=config.get('species_bottleneck'), film_dim=config.get('film_dim'),
+        encoder_blocks=config.get('encoder_blocks'), species_head_blocks=config.get('species_head_blocks'))
 
 
 # ---------------------------------------------------------------------------

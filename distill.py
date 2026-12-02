@@ -74,6 +74,10 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument('--week-harmonics', type=int, default=8)
     p.add_argument('--bottleneck', type=int, default=272, help='width before the output layer (size budget)')
     p.add_argument('--film', type=int, default=64, help='width of the week (FiLM) generators')
+    p.add_argument('--encoder-blocks', type=int, help='encoder residual blocks, conditioned on the week '
+                                                       '(default: 4 scaled by --scale)')
+    p.add_argument('--head-blocks', type=int, help='species-head residual blocks, without week conditioning; '
+                                                    '0 is allowed (default: 2 scaled by --scale)')
     # optimization
     p.add_argument('--steps', type=int, default=150_000)
     p.add_argument('--batch-size', type=int, default=2048)
@@ -372,7 +376,8 @@ def main(argv=None) -> None:
 
     student = create_model(
         n_species=len(species), n_env_features=1, model_scale=args.scale, coord_harmonics=args.harmonics,
-        week_harmonics=args.week_harmonics, species_bottleneck=args.bottleneck, film_dim=args.film).to(device)
+        week_harmonics=args.week_harmonics, species_bottleneck=args.bottleneck, film_dim=args.film,
+        encoder_blocks=args.encoder_blocks, species_head_blocks=args.head_blocks).to(device)
     # most species are absent from most places: start the output near rate 0.0025
     nn.init.constant_([m for m in student.species_head.modules() if isinstance(m, nn.Linear)][-1].bias, -6.0)
     opt = torch.optim.AdamW(student.parameters(), lr=args.lr, weight_decay=1e-5)
