@@ -36,9 +36,10 @@ Three options change the teacher's targets:
 R km around it, before these rules apply. At one point the teacher follows the local
 habitat, and a species of a wetland or coast a few km away can fall below the filter line
 there. Each sample takes the teacher at one of the 7 points, drawn at random; BCE is
-linear in the target, so the expected loss is that of the mean. Around a land cell, a
-point in an open-ocean or ice cell of the ocean rule counts as the cell itself, so
-pelagic species (storm petrels, albatrosses) do not reach the coast.
+linear in the target, so the expected loss is that of the mean. A point outside the
+land and training cells (open sea, mostly) counts as the cell itself, and so does a point
+at sea or on ice next to a land cell, so pelagic species (storm petrels, albatrosses) do
+not reach the coast.
 
 ``--holdout-km`` leaves records near benchmark cells out of the envelope and the
 marine species, for a strictly spatial test with a teacher trained the same way.
@@ -360,21 +361,21 @@ def main(argv=None) -> None:
         la = np.clip(lat_all[:, None] + deg * np.sin(angle), -89.9, 89.9).astype(np.float32)
         ln = ((lng_all[:, None] + deg * np.cos(angle) / np.maximum(np.cos(np.radians(lat_all)), 0.05)[:, None]
                + 180) % 360 - 180).astype(np.float32)
-        ring = np.array([[first.get(h3.latlng_to_cell(float(x), float(y), 5), k) for x, y in zip(la[k], ln[k])]
+        ring = np.array([[first.get(h3.latlng_to_cell(float(x), float(y), 5), -1) for x, y in zip(la[k], ln[k])]
                          for k in range(len(lat_all))], np.int64)
         self_idx = np.broadcast_to(np.arange(len(ring))[:, None], ring.shape)
-        offshore = 0.0
+        # A point outside the land and training cells (open sea, mostly) is the cell itself, and so is a
+        # point at sea or on ice next to a land cell: pelagic species stay offshore.
+        off = ring < 0
         if sea is not None:
-            # a point at sea or on ice next to a land cell is the cell itself: pelagic species stay offshore
             at_sea = sea.cpu().numpy()
-            off = at_sea[ring] & ~at_sea[:, None]
-            ring[off] = self_idx[off]
-            la[off] = np.broadcast_to(lat_all[:, None], la.shape)[off]
-            ln[off] = np.broadcast_to(lng_all[:, None], ln.shape)[off]
-            offshore = off.mean() * 100
+            off |= at_sea[np.where(off, self_idx, ring)] & ~at_sea[:, None]
+        ring[off] = self_idx[off]
+        la[off] = np.broadcast_to(lat_all[:, None], la.shape)[off]
+        ln[off] = np.broadcast_to(lng_all[:, None], ln.shape)[off]
         ring_lat, ring_lng = torch.from_numpy(la).to(device), torch.from_numpy(ln).to(device)
         print(f'pool {args.pool_km:g} km: {(ring != self_idx).mean() * 100:.1f} % of the points fall in another '
-              f'pool cell, {offshore:.1f} % at sea next to land replaced by the cell', flush=True)
+              f'pool cell, {off.mean() * 100:.1f} % outside land or at sea replaced by the cell', flush=True)
         ring = torch.from_numpy(ring).to(device)
     pool_lat = torch.from_numpy(lat_all).to(device)
     pool_lng = torch.from_numpy(lng_all).to(device)
