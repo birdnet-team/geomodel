@@ -36,7 +36,9 @@ Three options change the teacher's targets:
 R km around it, before these rules apply. At one point the teacher follows the local
 habitat, and a species of a wetland or coast a few km away can fall below the filter line
 there. Each sample takes the teacher at one of the 7 points, drawn at random; BCE is
-linear in the target, so the expected loss is that of the mean.
+linear in the target, so the expected loss is that of the mean. Around a land cell, a
+point in an open-ocean or ice cell of the ocean rule counts as the cell itself, so
+pelagic species (storm petrels, albatrosses) do not reach the coast.
 
 ``--holdout-km`` leaves records near benchmark cells out of the envelope and the
 marine species, for a strictly spatial test with a teacher trained the same way.
@@ -360,9 +362,19 @@ def main(argv=None) -> None:
                + 180) % 360 - 180).astype(np.float32)
         ring = np.array([[first.get(h3.latlng_to_cell(float(x), float(y), 5), k) for x, y in zip(la[k], ln[k])]
                          for k in range(len(lat_all))], np.int64)
+        self_idx = np.broadcast_to(np.arange(len(ring))[:, None], ring.shape)
+        offshore = 0.0
+        if sea is not None:
+            # a point at sea or on ice next to a land cell is the cell itself: pelagic species stay offshore
+            at_sea = sea.cpu().numpy()
+            off = at_sea[ring] & ~at_sea[:, None]
+            ring[off] = self_idx[off]
+            la[off] = np.broadcast_to(lat_all[:, None], la.shape)[off]
+            ln[off] = np.broadcast_to(lng_all[:, None], ln.shape)[off]
+            offshore = off.mean() * 100
         ring_lat, ring_lng = torch.from_numpy(la).to(device), torch.from_numpy(ln).to(device)
-        print(f'pool {args.pool_km:g} km: {(ring != np.arange(len(ring))[:, None]).mean() * 100:.1f} % of the '
-              f'points fall in another pool cell', flush=True)
+        print(f'pool {args.pool_km:g} km: {(ring != self_idx).mean() * 100:.1f} % of the points fall in another '
+              f'pool cell, {offshore:.1f} % at sea next to land replaced by the cell', flush=True)
         ring = torch.from_numpy(ring).to(device)
     pool_lat = torch.from_numpy(lat_all).to(device)
     pool_lng = torch.from_numpy(lng_all).to(device)
