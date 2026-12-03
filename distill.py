@@ -39,7 +39,8 @@ there. Each sample takes the teacher at one of the 7 points, drawn at random; BC
 linear in the target, so the expected loss is that of the mean. A point outside the
 land and training cells (open sea, mostly) counts as the cell itself, and so does a point
 at sea or on ice next to a land cell, so pelagic species (storm petrels, albatrosses) do
-not reach the coast.
+not reach the coast. ``--pool-elev M`` does the same for a point more than M metres
+above or below the cell, so highland species do not reach the valleys.
 
 ``--holdout-km`` leaves records near benchmark cells out of the envelope and the
 marine species, for a strictly spatial test with a teacher trained the same way.
@@ -114,6 +115,9 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument('--pool-km', type=float, default=0.0,
                    help='fit the mean teacher rate over the cell and 6 points this many km around it, each with '
                         'the habitat of the pool cell it falls in; one point drawn per sample (0 = the cell alone)')
+    p.add_argument('--pool-elev', type=float, default=0.0,
+                   help='with --pool-km: a point whose cell lies more than this many metres above or below the cell '
+                        'counts as the cell itself (0 = no limit)')
     p.add_argument('--score-weight', type=float, default=0.0,
                    help='weight of a second loss on the scores (score curve applied to both rates), which '
                         'counts errors at low rates on the scale a filter line uses (0 = off)')
@@ -370,6 +374,13 @@ def main(argv=None) -> None:
         if sea is not None:
             at_sea = sea.cpu().numpy()
             off |= at_sea[np.where(off, self_idx, ring)] & ~at_sea[:, None]
+        if args.pool_elev:
+            if 'elev' not in names:
+                raise SystemExit('--pool-elev needs an elev column in the habitat table')
+            # in mountains, a point far above or below the cell is the cell itself: no highland species in the valley
+            elev = np.zeros(len(lat_all), np.float32)
+            elev[:len(raw)] = raw[:, 1 + names.index('elev')]
+            off |= np.abs(elev[np.where(off, self_idx, ring)] - elev[:, None]) > args.pool_elev
         ring[off] = self_idx[off]
         la[off] = np.broadcast_to(lat_all[:, None], la.shape)[off]
         ln[off] = np.broadcast_to(lng_all[:, None], ln.shape)[off]

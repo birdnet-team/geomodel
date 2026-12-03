@@ -69,7 +69,7 @@ def work(tmp_path_factory):
 
     cells = sorted({c for la, lo in [(50.8, 12.9), (-1.3, 36.8)] for c in h3.grid_disk(h3.latlng_to_cell(la, lo, 5), 8)})
     habitat = pd.DataFrame({'h3': cells, 'bio01': rng.normal(10, 5, len(cells)), 'bio12': rng.normal(800, 100, len(cells)),
-                            'n_px': 250})
+                            'elev': rng.normal(400, 300, len(cells)), 'n_px': 250})
     habitat[sorted(habitat.columns)].to_parquet(d / 'habitat.parquet')
     pd.DataFrame({'h3': cells, 'pop_density': rng.uniform(0, 300, len(cells)), 'built': rng.uniform(0, 0.3, len(cells))}
                  ).to_parquet(d / 'population.parquet')
@@ -92,7 +92,7 @@ def test_documented_chain(work):
     run('train_teacher.py', f'{d}/train.npz', f'{d}/runs', '--tag', 'teacher', '--scale', '0.25',
         '--epochs', '2', '--batch-size', '64', '--device', 'cpu')
     run('distill.py', f'{d}/train.npz', f'{d}/runs/teacher.pt', f'{d}/habitat.parquet', f'{d}/runs', '--tag', 'student',
-        '--scale', '0.25', '--coord-harmonics', '4', '--steps', '60', '--batch-size', '64', '--envelope', '2', '--bottleneck', '16', '--film', '8', '--pool-km', '20',
+        '--scale', '0.25', '--coord-harmonics', '4', '--steps', '60', '--batch-size', '64', '--envelope', '2', '--bottleneck', '16', '--film', '8', '--pool-km', '20', '--pool-elev', '300',
         '--ubiquitous', f'{d}/ubiquitous.csv', '--population', f'{d}/population.parquet')
     run('package.py', f'{d}/runs/student.pt', f'{d}/taxonomy.csv', f'{d}/ubiquitous.csv', f'{d}/release', '--name', 'gm')
     teacher = subprocess.run([sys.executable, 'package.py', f'{d}/runs/teacher.pt', f'{d}/taxonomy.csv',
