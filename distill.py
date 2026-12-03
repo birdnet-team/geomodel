@@ -50,6 +50,9 @@ expected loss is that of the cell's rate.
 student learns their mean rate. Teacher seeds move the benchmark score by up to 1.5
 points, and the mean of several is steadier than any one of them.
 
+``--ema D`` also writes ``TAG_ema.pt``: an exponential moving average of the student's
+weights (decay D per step) over the second half of training, scored the same way.
+
 ``--holdout-km`` leaves records near benchmark cells out of the envelope and the
 marine species, for a strictly spatial test with a teacher trained the same way.
 
@@ -137,6 +140,8 @@ def parse_args(argv=None) -> argparse.Namespace:
                    help='weight of a second loss on the scores (score curve applied to both rates), which '
                         'counts errors at low rates on the scale a filter line uses (0 = off)')
     # evaluation
+    p.add_argument('--ema', type=float, default=0.0,
+                   help='also write TAG_ema.pt, the moving average of the weights over the second half (decay per step)')
     p.add_argument('--benchmark', help='eBird benchmark prefix')
     p.add_argument('--holdout-km', type=float, default=0.0,
                    help='leave records this close to benchmark cells out of the envelope and the marine '
@@ -488,6 +493,7 @@ def main(argv=None) -> None:
     gc.collect()
     student.train()
     running = 0.0
+    ema = None
     for step in range(1, args.steps + 1):
         if pool_cdf is None:
             i = torch.from_numpy(rng.integers(0, n_pool, args.batch_size)).to(device)
@@ -544,32 +550,47 @@ def main(argv=None) -> None:
         nn.utils.clip_grad_norm_(student.parameters(), 5.0)
         opt.step()
         sched.step()
+        if args.ema and step > args.steps // 2:
+            weights = [v for v in student.state_dict().values() if v.is_floating_point()]
+            if ema is None:
+                ema = [v.detach().clone() for v in weights]
+            else:
+                torch._foreach_lerp_(ema, weights, 1 - args.ema)
         running += loss.item()
         if step % 500 == 0:
             print(f'step {step:7d}  loss {running / 500:8.3f}  {(time.time() - start) / 60:5.1f} min', flush=True)
             running = 0.0
 
-    path = f'{args.out}/{args.tag}.pt'
-    torch.save(dict(state=student.state_dict(), species=species, codes=codes, args=vars(args)), path)
+    save_and_score(args, args.tag, student.state_dict(), species, codes, n_params)
+    if ema is not None:
+        state = student.state_dict()
+        for k, v in zip([k for k, v in state.items() if v.is_floating_point()], ema):
+            state[k] = v
+        save_and_score(args, f'{args.tag}_ema', state, species, codes, n_params)
+    print(f'done in {(time.time() - start) / 60:.1f} min')
+
+
+def save_and_score(args, tag: str, state: dict, species: list, codes: list, n_params: int) -> None:
+    path = f'{args.out}/{tag}.pt'
+    torch.save(dict(state=state, species=species, codes=codes, args=vars(args)), path)
     result = dict(args=vars(args), params=n_params)
     if args.benchmark:
         from evaluation.benchmark import evaluate
         predictor = load_checkpoint(path)
         result['benchmark'] = evaluate(predictor, args.benchmark)
-        print('FP32', json.dumps(result['benchmark']['geoscore']), flush=True)
+        print(('' if tag == args.tag else tag + ' ') + 'FP32', json.dumps(result['benchmark']['geoscore']), flush=True)
         if args.int8_check:
             quantize_weights(predictor.model)
             result['benchmark_int8'] = evaluate(predictor, args.benchmark)
-            print('INT8', json.dumps(result['benchmark_int8']['geoscore']), flush=True)
-    with open(f'{args.out}/{args.tag}.json', 'w') as f:
+            print(('' if tag == args.tag else tag + ' ') + 'INT8', json.dumps(result['benchmark_int8']['geoscore']), flush=True)
+    with open(f'{args.out}/{tag}.json', 'w') as f:
         json.dump(result, f, indent=1)
     if args.results and 'benchmark' in result:
-        line = dict(tag=args.tag, params_m=round(n_params / 1e6, 2), **result['benchmark']['geoscore'])
+        line = dict(tag=tag, params_m=round(n_params / 1e6, 2), **result['benchmark']['geoscore'])
         if 'benchmark_int8' in result:
             line.update({f'int8_{k}': v for k, v in result['benchmark_int8']['geoscore'].items()})
         with open(args.results, 'a') as f:
             f.write(json.dumps(line) + '\n')
-    print(f'done in {(time.time() - start) / 60:.1f} min')
 
 
 if __name__ == '__main__':
