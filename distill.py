@@ -46,6 +46,10 @@ above or below the cell, so highland species do not reach the valleys. With
 from the cell only, with weight 7 at the cell and 0 at the other points, so their
 expected loss is that of the cell's rate.
 
+``--more-teachers`` adds teachers trained on the same file with other seeds; the
+student learns their mean rate. Teacher seeds move the benchmark score by up to 1.5
+points, and the mean of several is steadier than any one of them.
+
 ``--holdout-km`` leaves records near benchmark cells out of the envelope and the
 marine species, for a strictly spatial test with a teacher trained the same way.
 
@@ -81,6 +85,8 @@ def parse_args(argv=None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     p.add_argument('data', help='training file (pool cells, species, envelope)')
     p.add_argument('teacher', help='teacher checkpoint')
+    p.add_argument('--more-teachers', nargs='+', default=[], metavar='CHECKPOINT',
+                   help='more teachers on the same training file (other seeds); the targets are the mean rate')
     p.add_argument('habitat', help='habitat table (pool of land cells)')
     p.add_argument('out', help='output directory')
     p.add_argument('--tag', default='student')
@@ -309,11 +315,21 @@ def main(argv=None) -> None:
     teacher = load_checkpoint(args.teacher, data_file=args.data)
     if teacher.kind != 'teacher' or teacher.species != data.species:
         raise SystemExit('the teacher must be a habitat teacher trained on this training file')
-    net, env = teacher.model.to(device), teacher.env.to(device)
-    teacher_holdout = float((teacher.extra.get('args') or {}).get('holdout_km') or 0.0)
-    if teacher_holdout != args.holdout_km:
-        raise SystemExit(f'--holdout-km {args.holdout_km:g} differs from the teacher\'s ({teacher_holdout:g} km); '
-                         'a spatial test needs both held out the same way')
+    teachers = [(teacher.model.to(device), teacher.env.to(device))]
+    for path in [args.teacher] + args.more_teachers:
+        other = teacher if path == args.teacher else load_checkpoint(path, data_file=args.data)
+        if other.kind != 'teacher' or other.species != data.species:
+            raise SystemExit(f'{path}: the teacher must be a habitat teacher trained on this training file')
+        if not (np.allclose(other.feature_mean, teacher.feature_mean) and np.allclose(other.feature_std, teacher.feature_std)):
+            raise SystemExit(f'{path}: habitat features scaled differently from the first teacher')
+        teacher_holdout = float((other.extra.get('args') or {}).get('holdout_km') or 0.0)
+        if teacher_holdout != args.holdout_km:
+            raise SystemExit(f'--holdout-km {args.holdout_km:g} differs from the teacher\'s ({teacher_holdout:g} km); '
+                             'a spatial test needs both held out the same way')
+        if other is not teacher:
+            teachers.append((other.model.to(device), other.env.to(device)))
+    if len(teachers) > 1:
+        print(f'{len(teachers)} teachers: targets are their mean rate', flush=True)
     skip = None
     if args.holdout_km > 0:
         # As in train_teacher.py: records near benchmark cells shape neither the envelope
@@ -489,8 +505,9 @@ def main(argv=None) -> None:
                 t_lat = torch.where(away, ring_lat[i, k], t_lat)
                 t_lng = torch.where(away, ring_lng[i, k], t_lng)
                 t_feat = torch.where(away[:, None], pool_feat[ring[i, k]], t_feat)
-            target = torch.sigmoid(net.species_head(net.encoder(t_lat, t_lng, week)
-                                                    + habitat_embedding(env, t_feat, week)))
+            target = sum(torch.sigmoid(net.species_head(net.encoder(t_lat, t_lng, week)
+                                                        + habitat_embedding(env, t_feat, week)))
+                         for net, env in teachers) / len(teachers)
             if envelope is not None:
                 target = target * envelope[:, lat_bin[i], lng_bin[i]].T
             if north is not None:

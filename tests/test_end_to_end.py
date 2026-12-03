@@ -91,9 +91,13 @@ def test_documented_chain(work):
 
     run('train_teacher.py', f'{d}/train.npz', f'{d}/runs', '--tag', 'teacher', '--scale', '0.25',
         '--epochs', '2', '--batch-size', '64', '--device', 'cpu')
-    run('distill.py', f'{d}/train.npz', f'{d}/runs/teacher.pt', f'{d}/habitat.parquet', f'{d}/runs', '--tag', 'student',
+    run('train_teacher.py', f'{d}/train.npz', f'{d}/runs', '--tag', 'teacher1', '--scale', '0.25',
+        '--epochs', '1', '--batch-size', '64', '--device', 'cpu', '--seed', '1')
+    log = run('distill.py', f'{d}/train.npz', f'{d}/runs/teacher.pt', f'{d}/habitat.parquet', f'{d}/runs', '--tag', 'student',
+        '--more-teachers', f'{d}/runs/teacher1.pt',
         '--scale', '0.25', '--coord-harmonics', '4', '--steps', '60', '--batch-size', '64', '--envelope', '2', '--bottleneck', '16', '--film', '8', '--pool-km', '20', '--pool-elev', '300', '--pool-pelagic', '0.2',
         '--ubiquitous', f'{d}/ubiquitous.csv', '--population', f'{d}/population.parquet')
+    assert '2 teachers' in log
     run('package.py', f'{d}/runs/student.pt', f'{d}/taxonomy.csv', f'{d}/ubiquitous.csv', f'{d}/release', '--name', 'gm')
     teacher = subprocess.run([sys.executable, 'package.py', f'{d}/runs/teacher.pt', f'{d}/taxonomy.csv',
                               f'{d}/ubiquitous.csv', f'{d}/release', '--name', 'teacher'], cwd=ROOT, capture_output=True,
