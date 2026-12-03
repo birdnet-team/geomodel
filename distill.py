@@ -59,6 +59,7 @@ Writes ``OUT_DIR/TAG.pt`` and ``OUT_DIR/TAG.json``.
 from __future__ import annotations
 
 import argparse
+import gc
 import json
 import os
 import time
@@ -467,6 +468,8 @@ def main(argv=None) -> None:
     print(f'pool {n_pool} cells; student {n_params / 1e6:.2f} M parameters (about {n_params / 1e6:.1f} MB as INT8)', flush=True)
 
     score_gain, score_offset = curve_terms(DEFAULT_CURVE, per_species=False)
+    del data, habitat, land, raw, features  # the training rows are only needed to build the masks
+    gc.collect()
     student.train()
     running = 0.0
     for step in range(1, args.steps + 1):
