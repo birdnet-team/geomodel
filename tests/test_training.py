@@ -4,7 +4,7 @@ import torch
 from distill import effort_free, envelope_mask, fill_gaps, quantize_weights, season_limits
 from model.model import create_model
 from training.data import HELD_OUT, TRAIN, VALIDATION, TrainingData
-from training.ocean import antarctic_cells, ice_cap_cells, ice_mask, marine_species, near_sea, open_ocean
+from training.ocean import antarctic_cells, ice_cap_cells, ice_mask, marine_species, near_sea, open_ocean, sea_share
 from training.ubiquitous import load_ubiquitous, profile_scores
 
 
@@ -106,6 +106,8 @@ def test_marine_species_found_at_sea(tiny_training_file, tmp_path):
     data = TrainingData(str(path))
     assert marine_species(data, min_rows=1).tolist() == [False, False, True, False, False]
     assert not marine_species(data, min_rows=1, skip_cells=np.array([False, False, False, True])).any()
+    assert sea_share(data).tolist() == [0.0, 0.0, 0.5, 0.0, 0.0]  # species 2: one row on land, one at sea
+    assert not sea_share(data, skip_cells=np.array([False, False, False, True])).any()
 
 
 def test_weight_rounding_matches_int8_grid():

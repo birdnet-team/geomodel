@@ -40,7 +40,11 @@ linear in the target, so the expected loss is that of the mean. A point outside 
 land and training cells (open sea, mostly) counts as the cell itself, and so does a point
 at sea or on ice next to a land cell, so pelagic species (storm petrels, albatrosses) do
 not reach the coast. ``--pool-elev M`` does the same for a point more than M metres
-above or below the cell, so highland species do not reach the valleys.
+above or below the cell, so highland species do not reach the valleys. With
+``--pool-pelagic S``, species with at least the share S of their training rows at sea
+(storm petrels, albatrosses, shearwaters: 0.3-0.6; terns and shorebirds: below 0.1) learn
+from the cell only, with weight 7 at the cell and 0 at the other points, so their
+expected loss is that of the cell's rate.
 
 ``--holdout-km`` leaves records near benchmark cells out of the envelope and the
 marine species, for a strictly spatial test with a teacher trained the same way.
@@ -67,7 +71,8 @@ import torch.nn.functional as F
 from model.io import DEFAULT_CURVE, curve_terms, habitat_embedding, load as load_checkpoint
 from model.model import create_model
 from training.data import TrainingData
-from training.ocean import ANTARCTIC, antarctic_cells, ice_cap_cells, ice_mask, marine_species, ocean_cells, open_ocean
+from training.ocean import (ANTARCTIC, antarctic_cells, ice_cap_cells, ice_mask, marine_species, ocean_cells, open_ocean,
+                            sea_share)
 from training.ubiquitous import load_ubiquitous, profile_scores
 
 
@@ -118,6 +123,9 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument('--pool-elev', type=float, default=0.0,
                    help='with --pool-km: a point whose cell lies more than this many metres above or below the cell '
                         'counts as the cell itself (0 = no limit)')
+    p.add_argument('--pool-pelagic', type=float, default=1.0,
+                   help='with --pool-km: species with at least this share of their training rows at sea learn from the '
+                        'cell only, not from the points around it (1 = all species pooled)')
     p.add_argument('--score-weight', type=float, default=0.0,
                    help='weight of a second loss on the scores (score curve applied to both rates), which '
                         'counts errors at low rates on the scale a filter line uses (0 = off)')
@@ -354,7 +362,7 @@ def main(argv=None) -> None:
         print(f'ocean: {len(sea_lat) - len(ice_lat)} open-ocean, {len(ice_lat) - len(cap_lat)} Antarctic and '
               f'{len(cap_lat)} ice-cap cells added, {int(sea.sum())} pool cells at sea or on ice, {int(far.sum())} of them '
               f'inland ice, {int(marine.sum())} marine species', flush=True)
-    ring = None
+    ring = pelagic = None
     if args.pool_km:
         # pool index of the cell under each of 6 points pool_km around every pool cell (itself where none)
         first = {}
@@ -387,6 +395,11 @@ def main(argv=None) -> None:
         ring_lat, ring_lng = torch.from_numpy(la).to(device), torch.from_numpy(ln).to(device)
         print(f'pool {args.pool_km:g} km: {(ring != self_idx).mean() * 100:.1f} % of the points fall in another '
               f'pool cell, {off.mean() * 100:.1f} % outside land or at sea replaced by the cell', flush=True)
+        if args.pool_pelagic < 1:
+            pelagic = sea_share(data, skip_cells=skip) >= args.pool_pelagic
+            print(f'pool: {int(pelagic.sum())} species with >= {args.pool_pelagic:g} of their rows at sea learn from '
+                  f'the cell only', flush=True)
+            pelagic = torch.from_numpy(pelagic).to(device)
         ring = torch.from_numpy(ring).to(device)
     pool_lat = torch.from_numpy(lat_all).to(device)
     pool_lng = torch.from_numpy(lng_all).to(device)
@@ -491,14 +504,21 @@ def main(argv=None) -> None:
                 target = torch.cat([target, torch.zeros(len(target), n_extra, device=device)], 1)
             if floor_cols:
                 target[:, floor_cols] = torch.maximum(target[:, floor_cols], floor_rates[i])
+            weight = None
+            if pelagic is not None:
+                # pelagic species learn from the cell only: weight 7 there, 0 at the 6 points around it
+                weight = torch.where(pelagic[None], torch.where(away[:, None], 0.0, 7.0), 1.0)
+                if n_extra:
+                    weight = torch.cat([weight, torch.ones(len(weight), n_extra, device=device)], 1)
         out = student(pool_lat[i], pool_lng[i], week, return_env=False)
-        loss = F.binary_cross_entropy_with_logits(out['species_logits'], target, reduction='none').sum(1).mean()
+        bce = F.binary_cross_entropy_with_logits(out['species_logits'], target, reduction='none')
+        loss = (bce if weight is None else bce * weight).sum(1).mean()
         if args.score_weight:
             # logit(score) = offset + gain * ln(rate); BCE on rates hardly sees 0.1 % vs 0.5 %, the scores do
             score_logit = score_offset + score_gain * F.logsigmoid(out['species_logits'])
             target_score = torch.sigmoid(score_offset + score_gain * torch.log(target.clamp_min(1e-8)))
-            loss = loss + args.score_weight * F.binary_cross_entropy_with_logits(
-                score_logit, target_score, reduction='none').sum(1).mean()
+            bce = F.binary_cross_entropy_with_logits(score_logit, target_score, reduction='none')
+            loss = loss + args.score_weight * (bce if weight is None else bce * weight).sum(1).mean()
         opt.zero_grad(set_to_none=True)
         loss.backward()
         nn.utils.clip_grad_norm_(student.parameters(), 5.0)
