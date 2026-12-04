@@ -98,6 +98,23 @@ def test_ebird_parse_merges_identical_responses(tmp_path):
     assert np.isclose(freq_table.freq.iloc[0], 0.5)
 
 
+def test_ebird_parse_keeps_unreported_species_on_the_list(tmp_path):
+    responses = tmp_path / 'responses'
+    responses.mkdir()
+    freq = [{'speciesCode': 'eurrob1', 'frequencies': [50.0] * 48},
+            {'speciesCode': 'blabir1', 'frequencies': [0.0] * 48}]  # on the regional list, never reported
+    with gzip.open(responses / 'part.jsonl.gz', 'wt') as f:
+        f.write(json.dumps(dict(lat=50.0, lng=12.0, resp=dict(numCompleteChecklists=[10] * 48, frequencies=freq))) + '\n')
+    species = tmp_path / 'species.csv'
+    species.write_text('birdnet_id,scientific_name,common_name,taxon_group,ebird_code,gbif_key,how\n'
+                       'BN10,Erithacus rubecula,European Robin,Aves,eurrob1,1,gbif_id\n'
+                       'BN11,Turdus merula,Eurasian Blackbird,Aves,blabir1,2,gbif_id\n'
+                       'BN12,Parus major,Great Tit,Aves,gretit1,3,gbif_id\n')
+    ebird.parse(str(responses), str(species), str(tmp_path / 'bench'))
+    assert set(pd.read_parquet(tmp_path / 'bench_freq.parquet').birdnet_id) == {'BN10'}
+    assert set(pd.read_parquet(tmp_path / 'bench_list.parquet').birdnet_id) == {'BN10', 'BN11'}  # not BN12
+
+
 def test_ebird_parse_adds_split_species(tmp_path):
     responses = tmp_path / 'responses'
     responses.mkdir()

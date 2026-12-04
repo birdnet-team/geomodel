@@ -3,10 +3,17 @@
     python -m pipeline.ebird RESPONSES_DIR data/species.csv data/benchmark/bench_20k
 
 eBird publishes, per region, the share of complete checklists that report each
-species in each week ("bar charts"). That is an encounter rate measured with known
-effort, independent of how the training targets are built, and it includes true
-zeros: a species missing from many checklists is absent or rare. The geomodel is
-scored against it (``evaluation.benchmark``).
+species in each week ("bar charts"), pooled over the last ten years. That is an
+encounter rate measured with known effort, independent of how the training targets
+are built, and it includes true zeros: a species missing from many checklists is
+absent or rare. The geomodel is scored against it (``evaluation.benchmark``).
+
+``numCompleteChecklists`` is the yearly average of complete checklists in that week,
+so the frequencies of a week with 100 rest on about 1,000 checklists. A week with
+fewer than about five checklists in ten years averages to 0 and can still have
+positive frequencies. The species list of a region also names species that were
+never reported there (all 48 frequencies 0); a species not on the list at all would
+be flagged for review if someone reported it.
 
 eBird data cannot be redistributed, so the repository ships no frequencies. To
 build the benchmark you need your own access to the frequency data and permission
@@ -14,7 +21,7 @@ to use it. The input is gzipped JSON lines (``RESPONSES_DIR/*.jsonl.gz``), one
 location per line::
 
     {"lat": 50.83, "lng": 12.92,
-     "resp": {"numCompleteChecklists": [48 integers, checklists per week],
+     "resp": {"numCompleteChecklists": [48 integers, yearly average of complete checklists per week],
               "frequencies": [{"speciesCode": "eurrob1", "frequencies": [48 numbers, percent]},
                               ...]}}
 
@@ -24,11 +31,13 @@ merged into one cell placed at the mean of their coordinates.
 
 Outputs (parquet):
 
-    PREFIX_cells.parquet  cell_id, lat, lng, n_points, n_total, n_w01 ... n_w48 (checklists per week)
-    PREFIX_freq.parquet   cell_id, birdnet_id, ebird_code, week, freq (0-1), n (checklists that week)
+    PREFIX_cells.parquet  cell_id, lat, lng, n_points, n_total, n_w01 ... n_w48 (numCompleteChecklists)
+    PREFIX_freq.parquet   cell_id, birdnet_id, ebird_code, week, freq (0-1), n (numCompleteChecklists that week)
+    PREFIX_list.parquet   cell_id, birdnet_id: every species on the cell's eBird list, reported or not
 
 Only positive frequencies are stored; a species absent from a cell-week with
-checklists is an observed zero. eBird codes are matched to BirdNET ids through the
+checklists is an observed zero. The list file tells a species on the regional list
+but unreported from one that is not on it. eBird codes are matched to BirdNET ids through the
 stage-2 species table; codes without a match are counted and dropped.
 
 Where eBird splits a species that the BirdNET taxonomy keeps whole, the split
@@ -102,6 +111,7 @@ def parse(directory: str, species_csv: str, prefix: str, lumps: str | None = Non
     unmatched: collections.Counter = collections.Counter()
     schema = pa.schema([('cell_id', pa.string()), ('birdnet_id', pa.string()), ('ebird_code', pa.string()),
                         ('week', pa.int8()), ('freq', pa.float32()), ('n', pa.int32())])
+    listed: dict[str, list] = collections.defaultdict(list)
     batch: dict[str, list] = collections.defaultdict(list)
     n_rows = 0
 
@@ -133,6 +143,8 @@ def parse(directory: str, species_csv: str, prefix: str, lumps: str | None = Non
                 summed = np.zeros((len(uniq), N_WEEKS), np.float32)
                 np.add.at(summed, inverse, values)
                 ids, codes, values = uniq, codes[first], np.minimum(summed, 100)
+            listed['cell_id'].append(np.full(len(ids), cell_id, object))
+            listed['birdnet_id'].append(ids)
             species, week = np.nonzero(values > 0)
             batch['cell_id'].append(np.full(len(week), cell_id, object))
             batch['birdnet_id'].append(ids[species])
@@ -146,6 +158,9 @@ def parse(directory: str, species_csv: str, prefix: str, lumps: str | None = Non
         flush()
 
     pq.write_table(pa.table(dict(c_cols)), f'{prefix}_cells.parquet', compression='zstd')
+    pq.write_table(pa.table({k: pa.array(np.concatenate(v) if v else np.array([], object), pa.string())
+                             for k, v in (('cell_id', listed['cell_id']), ('birdnet_id', listed['birdnet_id']))}),
+                   f'{prefix}_list.parquet', compression='zstd')
     print(f'{len(cells)} cells, {n_rows} frequency rows; '
           f'{len(unmatched)} eBird codes without a BirdNET id (most common: {unmatched.most_common(5)})')
 
@@ -154,7 +169,7 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     parser.add_argument('responses', help='directory with *.jsonl.gz frequency responses')
     parser.add_argument('species_csv', help='stage-2 species table (eBird codes -> BirdNET ids)')
-    parser.add_argument('prefix', help='output prefix; writes PREFIX_cells.parquet and PREFIX_freq.parquet')
+    parser.add_argument('prefix', help='output prefix; writes PREFIX_cells.parquet, PREFIX_freq.parquet and PREFIX_list.parquet')
     parser.add_argument('--lumps', default='data/ebird_lumps.csv',
                         help="eBird codes of split species -> the BirdNET species that covers them ('' for none)")
     args = parser.parse_args(argv)
