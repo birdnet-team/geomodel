@@ -23,7 +23,9 @@ Per cell, week and species, with $f$ the share of complete eBird checklists that
 | unreported | $f = 0$ |
 
 A zero means "absent or rare" only where many eBird checklists exist, so cell-weeks
-are grouped by eBird checklists that week: **thin** (< 100), **medium** (100-999) and
+are grouped by eBird checklists a year in that week (`numCompleteChecklists`, a
+ten-year average; the frequencies rest on about ten times as many, see
+[eBird benchmark](../pipeline/ebird.md)): **thin** (< 100), **medium** (100-999) and
 **dense** (≥ 1,000). Rare-species numbers are read from the dense stratum, recall
 of common species from all of them.
 

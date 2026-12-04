@@ -9,7 +9,8 @@ weeks, on birds with an eBird code. Teachers also need ``--habitat``.
 
 Frequency classes per (cell, week, species), f = share of checklists:
 ``regular`` f >= 1 %, ``scarce`` 0.1-1 %, ``vagrant`` 0 < f < 0.1 %, ``unreported`` f = 0.
-Effort strata by checklists that week: ``thin`` < 100, ``medium`` 100-999,
+Effort strata by checklists a year in that week (``numCompleteChecklists``, a ten-year
+average; ``pipeline.ebird``): ``thin`` < 100, ``medium`` 100-999,
 ``dense`` >= 1,000. A zero only means "absent or rare" where effort is high, so
 rare-species numbers are read from the dense stratum and recall from all of them.
 
