@@ -337,6 +337,16 @@ def test_species_matched_by_reported_name(tmp_path):
         if i < 20:
             add(2900 + i, maryland, 'inat', '422', 'Vireo griseus', '422')
     add(2990, maryland, 'inat', '421', 'Vireo olivaceus griseus', '421')
+    china, borneo = (32.7, 114.9), (4.5, 115.5)
+    for i in range(40):
+        # eBird names one species split from the name (Bornean) but not the other one (Northern): its plain
+        # records in China are not votes for the name's own species
+        add(3000 + i, china, EBIRD, '423', 'Enicurus leschenaulti', '423')
+        if i < 8:
+            add(3100 + i, china, 'inat', '423', 'Enicurus leschenaulti sinensis', '9425')
+        if i < 10:
+            add(3200 + i, borneo, EBIRD, '424', 'Enicurus borneensis', '424')
+    add(3290, borneo, 'inat', '423', 'Enicurus leschenaulti borneensis', '9424')
     for i in range(10):  # a species eBird's dataset leaves out, where eBird has checklists
         add(1900 + i, europe, 'inat', '413', 'Ara ambiguus', '413')
     for i in range(30):  # a garden count uploaded under one observer name: 30 places on one date
@@ -376,6 +386,9 @@ def test_species_matched_by_reported_name(tmp_path):
         dict(birdnet_id='BN40024', scientific_name='Vireo olivaceus', taxon_group='Aves', gbif_key='421'),
         dict(birdnet_id='BN40025', scientific_name='Vireo griseus', taxon_group='Aves', gbif_key='422'),
         dict(birdnet_id='BN40026', scientific_name='Piaya insulana', taxon_group='Aves', gbif_key=''),
+        dict(birdnet_id='BN40027', scientific_name='Enicurus leschenaulti', taxon_group='Aves', gbif_key='423'),
+        dict(birdnet_id='BN40028', scientific_name='Enicurus borneensis', taxon_group='Aves', gbif_key='424'),
+        dict(birdnet_id='BN40029', scientific_name='Enicurus sinensis', taxon_group='Aves', gbif_key=''),
     ]).to_csv(tmp_path / 'species.csv', index=False)
     # labelled recordings: 8 Western Marsh Wrens in Oregon, 6 Marsh Wrens in Ohio, one without coordinates,
     # 3 Marsh Wrens in Medford (next to Oregon's region; too few for a vote, but all one species)
@@ -441,6 +454,8 @@ def test_species_matched_by_reported_name(tmp_path):
     assert harriers[harriers.lat > 50].groupby('birdnet_id').k.sum().to_dict() == {'BN40022': 80, 'BN40023': 6}
     vireos = sp[sp.birdnet_id.isin(['BN40024', 'BN40025'])]
     assert vireos.groupby('birdnet_id').k.sum().to_dict() == {'BN40024': 40, 'BN40025': 21}
+    forktails = sp[sp.birdnet_id.isin(['BN40027', 'BN40028', 'BN40029'])]
+    assert forktails.groupby('birdnet_id').k.sum().to_dict() == {'BN40028': 11, 'BN40029': 48}
     chiffchaffs = sp[sp.birdnet_id.isin(['BN40013', 'BN40014'])]
     assert chiffchaffs.groupby('birdnet_id').k.sum().to_dict() == {'BN40013': 40, 'BN40014': 20}
     geese = sp[sp.birdnet_id.isin(['BN40011', 'BN40012'])]
