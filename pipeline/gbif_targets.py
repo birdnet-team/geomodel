@@ -69,7 +69,9 @@ assigned, in this order,
    and a majority), else to its own species. Votes are its records with a subspecies
    that is a model species, records under the name of a species split from it, and its
    records with any other subspecies, which count for the species of their GBIF key
-   ("Anser fabalis rossicus": Tundra Bean Goose) or else for its own species. eBird's
+   ("Anser fabalis rossicus": Tundra Bean Goose) or else for its own species, and its
+   records without a subspecies from datasets that report a split species by name,
+   which count for its own species. eBird's
    checklists report the American Yellow Warbler as "Setophaga petechia": where other
    datasets report "Setophaga aestiva" these are American Yellow Warblers, where they
    report Caribbean subspecies of *petechia*, Mangrove Warblers. Labelled recordings
@@ -232,6 +234,20 @@ def build(map_dir: str, species_csv: str, out_dir: str, *, half_life: float = 10
                 FROM read_parquet({files!r}) m JOIN names n ON n.name = m.name
                 JOIN split p ON p.child = n.birdnet_id AND p.parent <> m.name
                 WHERE {where} GROUP BY ALL""")
+            # A dataset that reports a species split from the name under its own name does not
+            # lump: eBird has "Phylloscopus ibericus", so its "Phylloscopus collybita" is the Common
+            # Chiffchaff. Such datasets' records of the name without a subspecies vote for the
+            # name's own species, so a few records under the split name do not outvote them
+            # ("Circus hudsonius" in Denmark, where "Circus cyaneus" is the Hen Harrier).
+            con.execute(f"""CREATE TABLE splits_it AS
+                SELECT m.dataset_key, n.birdnet_id FROM read_parquet({files!r}) m JOIN names n ON n.name = m.name
+                WHERE {where} AND n.birdnet_id IN (SELECT child FROM split) GROUP BY ALL HAVING count(*) >= 5""")
+            con.execute(f"""INSERT INTO name_vote
+                SELECT m.name, {region} AS region, n.birdnet_id, count(*) AS c, 'own name' AS kind
+                FROM read_parquet({files!r}) m JOIN names n ON n.name = m.name
+                WHERE {where} AND m.subsp IS NULL AND (m.dataset_key, m.name) IN (
+                    SELECT (u.dataset_key, p.parent) FROM splits_it u JOIN split p ON p.child = u.birdnet_id)
+                GROUP BY ALL""")
             # the votes and the decisions, for review
             con.execute(f"""COPY (SELECT name, region, birdnet_id, kind, sum(c) AS votes FROM name_vote
                 GROUP BY ALL ORDER BY ALL) TO '{out}/name_votes.parquet' (FORMAT parquet)""")
@@ -250,10 +266,11 @@ def build(map_dir: str, species_csv: str, out_dir: str, *, half_life: float = 10
                 WHERE (name, region) NOT IN (SELECT (name, region) FROM name_region_top)
                 GROUP BY ALL HAVING sum(c) >= 5 AND 2 * max(c) > sum(c)""")
             # A region without enough votes takes the species that the decided regions within
-            # two rings of it voted for, if one has the majority: splits follow geography.
+            # two rings of it voted for, if one has the majority: splits follow geography. A
+            # decided region weighs with its votes for the species it went to.
             decided = {}
             for lumped, reg, bid, c in con.execute("""SELECT v.name, v.region, v.birdnet_id, t.c FROM name_region_top v
-                    JOIN (SELECT name, region, sum(c) AS c FROM name_vote GROUP BY ALL) t USING (name, region)""").fetchall():
+                    JOIN name_vote t USING (name, region, birdnet_id)""").fetchall():
                 decided.setdefault(lumped, {})[h3.int_to_str(reg)] = (bid, c)
             # A region with fewer votes that all name one species keeps that species: neighbours
             # across a range boundary (the Andes, say) do not outvote its own records.
@@ -281,13 +298,9 @@ def build(map_dir: str, species_csv: str, out_dir: str, *, half_life: float = 10
                                      LEFT JOIN names n USING (name) WHERE n.birdnet_id IS DISTINCT FROM v.birdnet_id""").fetchone()
             print(f'subspecies: {changed[1]} reported names mean another species in {changed[0]} regions',
                   f'{time.time() - start:.0f} s', flush=True)
-            # A dataset that reports the split species under its own name does not lump:
-            # eBird has "Phylloscopus ibericus", so its "Phylloscopus collybita" is the Common
-            # Chiffchaff also where most subspecies records are ibericus. The vote applies
-            # to datasets with fewer than 5 records under the name of the species that won.
-            con.execute(f"""CREATE TABLE splits_it AS
-                SELECT m.dataset_key, n.birdnet_id FROM read_parquet({files!r}) m JOIN names n ON n.name = m.name
-                WHERE {where} AND n.birdnet_id IN (SELECT child FROM split) GROUP BY ALL HAVING count(*) >= 5""")
+            # For the same reason the region's species applies only to datasets with fewer than
+            # 5 records under its name: eBird's "Phylloscopus collybita" is the Common Chiffchaff
+            # also where the region went to the Iberian Chiffchaff.
             name_of = 'coalesce(s.birdnet_id, CASE WHEN u.birdnet_id IS NULL THEN v.birdnet_id END, n.birdnet_id)'
             joins = (f"""LEFT JOIN names s ON s.name = {trinomial}
                 LEFT JOIN name_region_top v ON v.name = m.name AND v.region = {region}

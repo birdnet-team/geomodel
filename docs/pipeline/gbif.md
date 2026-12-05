@@ -59,11 +59,16 @@ stage 1 kept the reported name, stage 3 assigns each record
    model species. A subspecies that is now a species is matched by genus and
    subspecies epithet: "Corvus corone cornix" is a Hooded Crow (*Corvus cornix*).
    A binomial without subspecies that has such a split species goes by a vote in the
-   H3 resolution-2 region. Three kinds of record vote: records of the binomial with
+   H3 resolution-2 region. Four kinds of record vote: records of the binomial with
    a subspecies that is a model species, records under the name of a species split
-   from it, and records of the binomial with any other subspecies, which count for
+   from it, records of the binomial with any other subspecies, which count for
    the species of their GBIF key ("Anser fabalis rossicus" has the key of the Tundra
-   Bean Goose, *Anser serrirostris*) or else for the binomial's own species. The binomial goes to the species with the majority
+   Bean Goose, *Anser serrirostris*) or else for the binomial's own species, and
+   records of the binomial without a subspecies from datasets with at least 5 records
+   under the name of a species split from it, which count for the binomial's own
+   species. Such a dataset does not lump, so its "Circus cyaneus" records in Denmark
+   are Hen Harriers and outvote the few records there named "Circus hudsonius" (the
+   Northern Harrier of the Americas). The binomial goes to the species with the majority
    if there are at least 5 votes. eBird's checklists report the American Yellow
    Warbler as "Setophaga petechia"; where other datasets report "Setophaga aestiva",
    these records are American Yellow Warblers, and where they report Caribbean
@@ -105,11 +110,12 @@ a split name follow the taxonomy of their dataset, which can draw the split else
 (records named "Piaya mexicana" in Veracruz, where the model's Mexican Squirrel Cuckoo
 does not occur). A region with fewer votes, all for one species, takes that species.
 Any other region without enough votes takes the species that the decided regions
-within two rings of it voted for, if one has the majority.
+within two rings of it went to, each weighted by its votes for that species, if one
+has the majority.
 
 Stage 3 writes the votes and the decisions next to the targets for review:
 `name_votes.parquet` (`name, region, birdnet_id, kind, votes`, with `kind` one of
-`subspecies`, `split name`, `other subspecies`, `evidence`) and `name_regions.parquet`
+`subspecies`, `split name`, `other subspecies`, `own name`, `evidence`) and `name_regions.parquet`
 (`name, region, birdnet_id, how`, with `how` one of `evidence`, `vote`, `few votes`, `neighbours`). Regions
 are H3 resolution-2 indexes.
 

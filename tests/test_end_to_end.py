@@ -295,6 +295,7 @@ def test_species_matched_by_reported_name(tmp_path):
         add(2000 + i, south_africa, 'atlas', '416', '', '416')
         if i < 10:
             add(2100 + i, south_africa, 'inat', '417', 'Tockus rufirostris', '417')
+        if i < 4:
             add(2200 + i, south_africa, 'inat', '416', 'Tockus erythrorhynchus', '416')
         # records under a split name that follow a broader concept than the model's: labelled recordings win
         add(2300 + i, veracruz, EBIRD, '418', 'Piaya cayana', '418')
@@ -319,6 +320,15 @@ def test_species_matched_by_reported_name(tmp_path):
         if i < 10:
             add(1700 + i, portugal, EBIRD, '412', 'Phylloscopus ibericus', '412')
             add(1800 + i, portugal, 'inat', '412', 'Phylloscopus collybita ibericus', '412')
+    denmark = (55.7, 12.6)
+    for i in range(40):
+        # a few records under the split name where the lumped name's own species lives: iNat names both, so its
+        # plain records say that the atlas's records are of the name's own species
+        add(2500 + i, denmark, 'inat', '419', 'Circus cyaneus', '419')
+        add(2600 + i, denmark, 'atlas', '419', 'Circus cyaneus', '419')
+        if i < 6:
+            add(2700 + i, denmark, 'inat', '420', 'Circus hudsonius', '420')
+    add(2790, new_york, 'inat', '420', 'Circus cyaneus hudsonius', '420')  # links the two names
     for i in range(10):  # a species eBird's dataset leaves out, where eBird has checklists
         add(1900 + i, europe, 'inat', '413', 'Ara ambiguus', '413')
     for i in range(30):  # a garden count uploaded under one observer name: 30 places on one date
@@ -353,6 +363,8 @@ def test_species_matched_by_reported_name(tmp_path):
         dict(birdnet_id='BN40019', scientific_name='Tockus rufirostris', taxon_group='Aves', gbif_key='417'),
         dict(birdnet_id='BN40020', scientific_name='Piaya cayana', taxon_group='Aves', gbif_key='418'),
         dict(birdnet_id='BN40021', scientific_name='Piaya mexicana', taxon_group='Aves', gbif_key=''),
+        dict(birdnet_id='BN40022', scientific_name='Circus cyaneus', taxon_group='Aves', gbif_key='419'),
+        dict(birdnet_id='BN40023', scientific_name='Circus hudsonius', taxon_group='Aves', gbif_key='420'),
     ]).to_csv(tmp_path / 'species.csv', index=False)
     # labelled recordings: 8 Western Marsh Wrens in Oregon, 6 Marsh Wrens in Ohio, one without coordinates,
     # 3 Marsh Wrens in Medford (next to Oregon's region; too few for a vote, but all one species)
@@ -407,9 +419,11 @@ def test_species_matched_by_reported_name(tmp_path):
     assert wrens[(wrens.lng < -100) & (wrens.lat < 44)].groupby('birdnet_id').k.sum().to_dict() == {'BN40009': 40}
     assert wrens[wrens.lng > -100].groupby('birdnet_id').k.sum().to_dict() == {'BN40009': 40}
     hornbills = sp[sp.birdnet_id.isin(['BN40018', 'BN40019'])]
-    assert hornbills.groupby('birdnet_id').k.sum().to_dict() == {'BN40018': 10, 'BN40019': 51}  # atlas: southern
+    assert hornbills.groupby('birdnet_id').k.sum().to_dict() == {'BN40018': 4, 'BN40019': 51}  # atlas: southern
     cuckoos = sp[sp.birdnet_id.isin(['BN40020', 'BN40021'])]
     assert cuckoos.groupby('birdnet_id').k.sum().to_dict() == {'BN40020': 40, 'BN40021': 10}  # recordings decide
+    harriers = sp[sp.birdnet_id.isin(['BN40022', 'BN40023'])].assign(lat=lambda d: d.cell.map(lat))
+    assert harriers[harriers.lat > 50].groupby('birdnet_id').k.sum().to_dict() == {'BN40022': 80, 'BN40023': 6}
     chiffchaffs = sp[sp.birdnet_id.isin(['BN40013', 'BN40014'])]
     assert chiffchaffs.groupby('birdnet_id').k.sum().to_dict() == {'BN40013': 40, 'BN40014': 20}
     geese = sp[sp.birdnet_id.isin(['BN40011', 'BN40012'])]
