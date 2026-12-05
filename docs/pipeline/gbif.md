@@ -199,4 +199,7 @@ the model has not seen ([Held-out years](../evaluation/held_out_years.md)).
 
 `grp` is `Aves` for birds and the taxon group (or `Other` with naturalist or modeled effort)
 for the rest. The stage runs in [DuckDB](https://duckdb.org); `--mem`, `--threads`
-and `--temp-limit` bound memory, cores and spill space.
+and `--temp-limit` bound memory, cores and spill space. The full GBIF download gives about
+2 billion observer-day rows, which spill about 100 GB with a few GB of memory. `--chunks N` runs
+the large steps in N parts, by observer for the bulk-upload and list-like checks and by cell for
+the counts, with the same result and about 1/N of the spill.

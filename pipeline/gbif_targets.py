@@ -2,7 +2,7 @@
 
     python -m pipeline.gbif_targets data/gbif_map data/species.csv data/targets \\
         [--effort naturalist|modeled|group] [--bird-source tiered|prefer-ebird|ebird|all]
-        [--half-life 10] [--ref-year 2026] [--min-year 0] [--max-year 0] [--threads 8] [--mem 24GB]
+        [--half-life 10] [--ref-year 2026] [--min-year 0] [--max-year 0] [--threads 8] [--mem 24GB] [--chunks 1]
 
 The unit of evidence is the **observer-day**: one observer, one date, one H3 cell at
 resolution 5 (~250 km²). However many records an observer makes of a species that
@@ -116,7 +116,7 @@ def h3_parent_sql(res: int) -> str:
 def build(map_dir: str, species_csv: str, out_dir: str, *, half_life: float = 10.0, ref_year: int = 2026,
           min_year: int = 0, max_year: int = 0, effort: str = 'naturalist', bird_source: str = 'tiered',
           min_ebird: int = 5, threads: int = 8, mem: str = '24GB', temp_limit: str = '300GB',
-          limit_files: int = 0, name_evidence: str | None = None) -> None:
+          limit_files: int = 0, name_evidence: str | None = None, chunks: int = 1) -> None:
     import duckdb
     import h3
 
@@ -160,10 +160,12 @@ def build(map_dir: str, species_csv: str, out_dir: str, *, half_life: float = 10
     # observer-days, all gardens of a cell would merge into one list that holds every
     # species seen in any of them. Records of an observer in BULK_CELLS or more cells on
     # one date are left out of counts and effort.
-    con.execute(f"""CREATE TABLE bulk AS SELECT observer, year, month, day FROM (
-            SELECT DISTINCT observer, year, month, day, {h3_parent_sql(H3_RES)} AS cell
-            FROM read_parquet({files!r}) WHERE {where} AND observer <> 0)
-        GROUP BY ALL HAVING count(*) >= {BULK_CELLS}""")
+    for i in range(chunks):
+        part = f'AND observer % {chunks} = {i}' if chunks > 1 else ''
+        con.execute(('CREATE TABLE bulk AS' if i == 0 else 'INSERT INTO bulk') + f""" SELECT observer, year, month, day FROM (
+                SELECT DISTINCT observer, year, month, day, {h3_parent_sql(H3_RES)} AS cell
+                FROM read_parquet({files!r}) WHERE {where} AND observer <> 0 {part})
+            GROUP BY ALL HAVING count(*) >= {BULK_CELLS}""")
     print(f'bulk uploads: {con.execute("SELECT count(*) FROM bulk").fetchone()[0]} observer-dates in {BULK_CELLS}+ cells '
           f'left out', f'{time.time() - start:.0f} s', flush=True)
     not_bulk = 'ANTI JOIN bulk USING (observer, year, month, day)'
@@ -338,89 +340,112 @@ def build(map_dir: str, species_csv: str, out_dir: str, *, half_life: float = 10
     if bird_source == 'tiered':
         # datasets whose bird records come as lists: many species per observer-day (observer,
         # date and cell, as in the counts; bulk uploads left out)
-        # (two GROUP BYs instead of count(DISTINCT ...), which cannot spill to disk)
-        con.execute(f"""CREATE TEMP TABLE list_like AS SELECT dataset_key FROM (
-            SELECT dataset_key, sum(n) / count(*) AS per_day FROM (
-                SELECT dataset_key, count(*) AS n
-                FROM read_parquet({files!r}) {not_bulk}
-                WHERE class_key = {AVES_CLASS_KEY} AND {where}
-                GROUP BY dataset_key, {observer}, {h3_parent_sql(H3_RES)}, year, month, day)
-            GROUP BY dataset_key)
-            WHERE per_day >= {LIST_LIKE} AND dataset_key <> '{EBIRD_DATASET}'""")
+        # (records and observer-days per dataset in parts by observer: GROUP BYs spill to
+        # disk, count(DISTINCT ...) does not)
+        for i in range(chunks):
+            part = f'AND ({observer}) % {chunks} = {i}' if chunks > 1 else ''
+            con.execute(('CREATE TEMP TABLE ll_days AS' if i == 0 else 'INSERT INTO ll_days') + f"""
+                SELECT dataset_key, sum(n) AS n, count(*) AS days FROM (
+                    SELECT dataset_key, count(*) AS n
+                    FROM read_parquet({files!r}) {not_bulk}
+                    WHERE class_key = {AVES_CLASS_KEY} AND {where} {part}
+                    GROUP BY dataset_key, {observer}, {h3_parent_sql(H3_RES)}, year, month, day)
+                GROUP BY dataset_key""")
+        con.execute(f"""CREATE TEMP TABLE list_like AS SELECT dataset_key FROM ll_days GROUP BY dataset_key
+            HAVING sum(n) / sum(days) >= {LIST_LIKE} AND dataset_key <> '{EBIRD_DATASET}'""")
         print(f'list-like bird datasets (>= {LIST_LIKE} records per observer-day):',
               con.execute('SELECT count(*) FROM list_like').fetchone()[0], f'{time.time() - start:.0f} s', flush=True)
         list_like = 'm.dataset_key IN (SELECT dataset_key FROM list_like)'
-    con.execute(f"""CREATE TEMP TABLE od AS
-        SELECT DISTINCT {h3_parent_sql(H3_RES)} AS cell, week, {'coalesce(m.species_key, -m.taxon_key)' if has_names else 'm.species_key'} AS species_key,
-               CASE WHEN m.class_key = {AVES_CLASS_KEY} THEN 'Aves' ELSE {other} END AS grp,
-               m.bid AS birdnet_id, year, month, day, {observer} AS obs, m.dataset_key = '{EBIRD_DATASET}' AS eb,
-               {list_like} AS ll
-        FROM (SELECT * FROM {source} {not_bulk}) m LEFT JOIN grp_of t ON t.birdnet_id = m.bid
+    # Everything from here on is counted per cell and week, so it runs in parts by cell.
+    cell_sql = h3_parent_sql(H3_RES)
+    od_from = f"""FROM (SELECT * FROM {source} {not_bulk}) m LEFT JOIN grp_of t ON t.birdnet_id = m.bid
         WHERE {where} AND (m.class_key = {AVES_CLASS_KEY}
-                           OR (t.birdnet_id IS NOT NULL AND t.grp <> 'Aves' {nonbird_source}))""")
-    print('observer-day rows', con.execute('SELECT count(*) FROM od').fetchone()[0],
-          f'{time.time() - start:.0f} s', flush=True)
+                           OR (t.birdnet_id IS NOT NULL AND t.grp <> 'Aves' {nonbird_source}))"""
+    if bird_source in ('prefer-ebird', 'tiered') and chunks > 1:
+        # needed by every part, so counted over all cells first
+        con.execute(f"""CREATE TEMP TABLE in_ebird AS SELECT DISTINCT m.bid AS birdnet_id {od_from}
+            AND m.dataset_key = '{EBIRD_DATASET}' AND m.bid IS NOT NULL""")
+    rows = kept = 0
+    for i in range(chunks):
+        part = f'AND hash({cell_sql}) % {chunks} = {i}' if chunks > 1 else ''
+        con.execute(f"""CREATE OR REPLACE TEMP TABLE od AS
+            SELECT DISTINCT {cell_sql} AS cell, week, {'coalesce(m.species_key, -m.taxon_key)' if has_names else 'm.species_key'} AS species_key,
+                   CASE WHEN m.class_key = {AVES_CLASS_KEY} THEN 'Aves' ELSE {other} END AS grp,
+                   m.bid AS birdnet_id, year, month, day, {observer} AS obs, m.dataset_key = '{EBIRD_DATASET}' AS eb,
+                   {list_like} AS ll
+            {od_from} {part}""")
+        rows += con.execute('SELECT count(*) FROM od').fetchone()[0]
 
-    # Bird source: keep eBird's bird rows only, everywhere or where eBird has enough observer-days.
-    if bird_source == 'ebird':
-        con.execute("DELETE FROM od WHERE grp = 'Aves' AND NOT eb")
-    elif bird_source in ('prefer-ebird', 'tiered'):
-        # Species that eBird's dataset never reports (it leaves out sensitive species such
-        # as the Great Green Macaw and the Gyrfalcon) keep their records from the other datasets.
-        con.execute("CREATE TEMP TABLE in_ebird AS SELECT DISTINCT birdnet_id FROM od WHERE eb AND birdnet_id IS NOT NULL")
-        lists = lambda flag: f"""SELECT cell, week FROM (SELECT DISTINCT cell, week, year, month, day, obs FROM od
-                                    WHERE grp = 'Aves' AND {flag}) GROUP BY cell, week HAVING count(*) >= {min_ebird}"""
-        con.execute(f"CREATE TEMP TABLE eb_cw AS {lists('eb')}")
-        con.execute(f"""DELETE FROM od WHERE grp = 'Aves' AND NOT eb
-            AND (birdnet_id IS NULL OR birdnet_id IN (SELECT birdnet_id FROM in_ebird))
-            AND (cell, week) IN (SELECT cell, week FROM eb_cw)""")
-        if bird_source == 'tiered':
-            # where eBird is thin: lists from eBird and the other list-like datasets, if they reach the same count
-            con.execute(f"""DELETE FROM od WHERE grp = 'Aves' AND NOT (eb OR ll)
+        # Bird source: keep eBird's bird rows only, everywhere or where eBird has enough observer-days.
+        if bird_source == 'ebird':
+            con.execute("DELETE FROM od WHERE grp = 'Aves' AND NOT eb")
+        elif bird_source in ('prefer-ebird', 'tiered'):
+            # Species that eBird's dataset never reports (it leaves out sensitive species such
+            # as the Great Green Macaw and the Gyrfalcon) keep their records from the other datasets.
+            if chunks == 1:
+                con.execute("CREATE TEMP TABLE in_ebird AS SELECT DISTINCT birdnet_id FROM od WHERE eb AND birdnet_id IS NOT NULL")
+            lists = lambda flag: f"""SELECT cell, week FROM (SELECT DISTINCT cell, week, year, month, day, obs FROM od
+                                        WHERE grp = 'Aves' AND {flag}) GROUP BY cell, week HAVING count(*) >= {min_ebird}"""
+            con.execute(f"CREATE OR REPLACE TEMP TABLE eb_cw AS {lists('eb')}")
+            con.execute(f"""DELETE FROM od WHERE grp = 'Aves' AND NOT eb
                 AND (birdnet_id IS NULL OR birdnet_id IN (SELECT birdnet_id FROM in_ebird))
-                AND (cell, week) NOT IN (SELECT cell, week FROM eb_cw)
-                AND (cell, week) IN ({lists('(eb OR ll)')})""")
+                AND (cell, week) IN (SELECT cell, week FROM eb_cw)""")
+            if bird_source == 'tiered':
+                # where eBird is thin: lists from eBird and the other list-like datasets, if they reach the same count
+                con.execute(f"""DELETE FROM od WHERE grp = 'Aves' AND NOT (eb OR ll)
+                    AND (birdnet_id IS NULL OR birdnet_id IN (SELECT birdnet_id FROM in_ebird))
+                    AND (cell, week) NOT IN (SELECT cell, week FROM eb_cw)
+                    AND (cell, week) IN ({lists('(eb OR ll)')})""")
+        kept += con.execute('SELECT count(*) FROM od').fetchone()[0]
+
+        # One observer-day counts once per species, also when the observer reported it to
+        # several datasets or under several species keys.
+        con.execute(f"""COPY (
+            SELECT cell, week, grp, birdnet_id, count(*) AS k, sum({weight})::FLOAT AS k_w,
+                   count(DISTINCT year) AS n_years, max(year) AS year_max
+            FROM (SELECT DISTINCT cell, week, grp, birdnet_id, year, month, day, obs FROM od WHERE birdnet_id IS NOT NULL)
+            GROUP BY cell, week, grp, birdnet_id
+        ) TO '{out}/_species_{i}.parquet' (FORMAT parquet, COMPRESSION zstd)""")
+
+        # Effort: distinct observer-days per group. For birds this includes unmodeled
+        # species; for the other groups only modeled ones are in `od` to begin with.
+        group_effort = f"""
+            SELECT cell, week, grp, count(*) AS n, sum(w)::FLOAT AS n_w, max(n_species) AS n_species
+            FROM (SELECT cell, week, grp, year, month, day, obs, any_value({weight}) AS w,
+                         any_value(ns) AS n_species
+                  FROM od JOIN (SELECT cell, week, grp, count(DISTINCT species_key) AS ns FROM od GROUP BY ALL)
+                       USING (cell, week, grp)
+                  WHERE {'TRUE' if effort == 'group' else "grp = 'Aves'"}
+                  GROUP BY cell, week, grp, year, month, day, obs)
+            GROUP BY cell, week, grp"""
+        if effort in ('naturalist', 'modeled'):
+            # All non-bird species share one effort: observer-days outside eBird's bird-only
+            # checklists with any record (naturalist) or with a record of a modeled species
+            # of any group, birds included (modeled).
+            modeled_only = ('AND species_key IN (SELECT species_key FROM tax WHERE species_key IS NOT NULL)'
+                            if effort == 'modeled' else '')
+            group_effort += f"""
+            UNION ALL
+            SELECT cell, week, 'Other' AS grp, count(*) AS n, sum(w)::FLOAT AS n_w, NULL AS n_species
+            FROM (SELECT DISTINCT {cell_sql} AS cell, week, year, month, day, {observer} AS obs,
+                         {weight} AS w
+                  FROM read_parquet({files!r}) {not_bulk}
+                  WHERE {where} AND dataset_key <> '{EBIRD_DATASET}' {modeled_only} {part})
+            GROUP BY cell, week"""
+        con.execute(f"COPY ({group_effort}) TO '{out}/_effort_{i}.parquet' (FORMAT parquet, COMPRESSION zstd)")
+        if chunks > 1:
+            print(f'part {i + 1}/{chunks} done', f'{time.time() - start:.0f} s', flush=True)
+    con.execute('DROP TABLE od')
+    print('observer-day rows', rows, f'{time.time() - start:.0f} s', flush=True)
     if bird_source != 'all':
-        print(f'bird source {bird_source}: {con.execute("SELECT count(*) FROM od").fetchone()[0]} rows kept',
-              flush=True)
-
-    # One observer-day counts once per species, also when the observer reported it to
-    # several datasets or under several species keys.
-    con.execute(f"""COPY (
-        SELECT cell, week, grp, birdnet_id, count(*) AS k, sum({weight})::FLOAT AS k_w,
-               count(DISTINCT year) AS n_years, max(year) AS year_max
-        FROM (SELECT DISTINCT cell, week, grp, birdnet_id, year, month, day, obs FROM od WHERE birdnet_id IS NOT NULL)
-        GROUP BY cell, week, grp, birdnet_id
-    ) TO '{out}/species_res{H3_RES}.parquet' (FORMAT parquet, COMPRESSION zstd)""")
-
-    # Effort: distinct observer-days per group. For birds this includes unmodeled
-    # species; for the other groups only modeled ones are in `od` to begin with.
-    group_effort = f"""
-        SELECT cell, week, grp, count(*) AS n, sum(w)::FLOAT AS n_w, max(n_species) AS n_species
-        FROM (SELECT cell, week, grp, year, month, day, obs, any_value({weight}) AS w,
-                     any_value(ns) AS n_species
-              FROM od JOIN (SELECT cell, week, grp, count(DISTINCT species_key) AS ns FROM od GROUP BY ALL)
-                   USING (cell, week, grp)
-              WHERE {'TRUE' if effort == 'group' else "grp = 'Aves'"}
-              GROUP BY cell, week, grp, year, month, day, obs)
-        GROUP BY cell, week, grp"""
-    if effort in ('naturalist', 'modeled'):
-        # All non-bird species share one effort: observer-days outside eBird's bird-only
-        # checklists with any record (naturalist) or with a record of a modeled species
-        # of any group, birds included (modeled).
-        modeled_only = ('AND species_key IN (SELECT species_key FROM tax WHERE species_key IS NOT NULL)'
-                        if effort == 'modeled' else '')
-        group_effort += f"""
-        UNION ALL
-        SELECT cell, week, 'Other' AS grp, count(*) AS n, sum(w)::FLOAT AS n_w, NULL AS n_species
-        FROM (SELECT DISTINCT {h3_parent_sql(H3_RES)} AS cell, week, year, month, day, {observer} AS obs,
-                     {weight} AS w
-              FROM read_parquet({files!r}) {not_bulk}
-              WHERE {where} AND dataset_key <> '{EBIRD_DATASET}' {modeled_only})
-        GROUP BY cell, week"""
-    con.execute(f"COPY ({group_effort}) TO '{out}/effort_res{H3_RES}.parquet' (FORMAT parquet, COMPRESSION zstd)")
+        print(f'bird source {bird_source}: {kept} rows kept', flush=True)
 
     for name in ('species', 'effort'):
+        parts = [out / f'_{name}_{i}.parquet' for i in range(chunks)]
+        con.execute(f"""COPY (SELECT * FROM read_parquet({[str(p) for p in parts]!r}))
+            TO '{out}/{name}_res{H3_RES}.parquet' (FORMAT parquet, COMPRESSION zstd)""")
+        for p in parts:
+            p.unlink()
         n = con.execute(f"SELECT count(*) FROM '{out}/{name}_res{H3_RES}.parquet'").fetchone()[0]
         print(f'{name}_res{H3_RES}.parquet: {n} rows')
     print(f'done in {time.time() - start:.0f} s from {len(files)} files')
@@ -450,11 +475,13 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument('--threads', type=int, default=8)
     parser.add_argument('--mem', default='24GB', help='DuckDB memory limit')
     parser.add_argument('--temp-limit', default='300GB', help='DuckDB spill space limit')
+    parser.add_argument('--chunks', type=int, default=1, help='run the large steps in this many parts by '
+                        'observer and by cell; the result is the same, spill space shrinks about in proportion')
     args = parser.parse_args(argv)
     build(args.map_dir, args.species_csv, args.out, half_life=args.half_life, ref_year=args.ref_year,
           min_year=args.min_year, max_year=args.max_year, effort=args.effort, bird_source=args.bird_source,
           min_ebird=args.min_ebird, name_evidence=args.name_evidence, threads=args.threads,
-          mem=args.mem, temp_limit=args.temp_limit, limit_files=args.limit_files)
+          mem=args.mem, temp_limit=args.temp_limit, limit_files=args.limit_files, chunks=args.chunks)
 
 
 if __name__ == '__main__':

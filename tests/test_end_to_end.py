@@ -241,6 +241,12 @@ def test_tiered_bird_source(tmp_path):
         assert (j.k <= j.n).all()
     assert got['prefer-ebird'] == (7, 6, 1)  # eBird too thin: every dataset; the mammal's observer-day counts once
     assert got['tiered'] == (3, 3, 1)        # eBird + atlas lists; incidental and museum records are left out
+    run('-m', 'pipeline.gbif_targets', f'{tmp_path}/map', f'{tmp_path}/species.csv', f'{tmp_path}/tiered3',
+        '--min-ebird', '2', '--threads', '1', '--mem', '1GB', '--chunks', '4')
+    for name, by in (('species', ['cell', 'week', 'grp', 'birdnet_id']), ('effort', ['cell', 'week', 'grp'])):
+        a, b = (pd.read_parquet(f'{tmp_path}/{t}/{name}_res5.parquet').sort_values(by).reset_index(drop=True)
+                for t in ('tiered', 'tiered3'))
+        pd.testing.assert_frame_equal(a, b)
 
 
 def test_species_matched_by_reported_name(tmp_path):
@@ -371,6 +377,15 @@ def test_species_matched_by_reported_name(tmp_path):
     run('-m', 'pipeline.gbif_targets', f'{tmp_path}/map', f'{tmp_path}/species.csv', f'{tmp_path}/t',
         '--effort', 'naturalist', '--name-evidence', f'{tmp_path}/evidence.csv', '--threads', '1', '--mem', '1GB')
     sp = pd.read_parquet(f'{tmp_path}/t/species_res5.parquet')
+    # in parts by observer and by cell: the same counts
+    run('-m', 'pipeline.gbif_targets', f'{tmp_path}/map', f'{tmp_path}/species.csv', f'{tmp_path}/t3',
+        '--effort', 'naturalist', '--name-evidence', f'{tmp_path}/evidence.csv', '--threads', '1', '--mem', '1GB',
+        '--chunks', '3')
+    for name in ('species', 'effort'):
+        a, b = (pd.read_parquet(f'{tmp_path}/{t}/{name}_res5.parquet') for t in ('t', 't3'))
+        by = ['cell', 'week', 'grp'] + (['birdnet_id'] if name == 'species' else [])
+        pd.testing.assert_frame_equal(a.sort_values(by).reset_index(drop=True), b.sort_values(by).reset_index(drop=True))
+    assert sorted(p.name for p in (tmp_path / 't3').glob('*.parquet')) == sorted(p.name for p in (tmp_path / 't').glob('*.parquet'))
     lat = {c: h3.cell_to_latlng(h3.int_to_str(int(c)))[0] for c in sp.cell.unique()}
     lng = {c: h3.cell_to_latlng(h3.int_to_str(int(c)))[1] for c in sp.cell.unique()}
     sp['north'] = sp.cell.map(lat) > 20
