@@ -257,9 +257,11 @@ def build(map_dir: str, species_csv: str, out_dir: str, *, half_life: float = 10
             # name's own species, so a few records under the split name do not outvote them
             # ("Circus hudsonius" in Denmark, where "Circus cyaneus" is the Hen Harrier).
             # Where several species were split from a name, a dataset's records vote in a region only
-            # if it reports each split species found there (5 votes and a tenth of the region's
-            # votes so far): eBird's dataset reports the Bornean Forktail but files China's Northern
-            # Forktail under "Enicurus leschenaulti".
+            # if it reports each split species found there (a tenth of the region's votes so far):
+            # eBird's dataset reports the Bornean Forktail but files China's Northern Forktail under
+            # "Enicurus leschenaulti"; 20 Iberian Tree Frog votes among 5,000 in western France do
+            # not set aside the European Tree Frog records of datasets that report only the
+            # Mediterranean one.
             con.execute(f"""CREATE TABLE splits_it AS
                 SELECT m.dataset_key, n.birdnet_id FROM read_parquet({files!r}) m JOIN names n ON n.name = m.name
                 WHERE {where} AND n.birdnet_id IN (SELECT child FROM split) GROUP BY ALL HAVING count(*) >= 5""")
@@ -268,7 +270,7 @@ def build(map_dir: str, species_csv: str, out_dir: str, *, half_life: float = 10
                     SELECT name, region, child, c, sum(c) OVER (PARTITION BY name, region) AS total FROM (
                         SELECT name, region, birdnet_id AS child, sum(c) AS c FROM name_vote
                         GROUP BY name, region, birdnet_id))
-                WHERE (name, child) IN (SELECT (parent, child) FROM split) AND c >= 5 AND 10 * c >= total""")
+                WHERE (name, child) IN (SELECT (parent, child) FROM split) AND 10 * c >= total""")
             con.execute(f"""INSERT INTO name_vote
                 SELECT name, region, birdnet_id, sum(c), 'own name' FROM (
                     SELECT m.dataset_key, m.name, {region} AS region, n.birdnet_id, count(*) AS c

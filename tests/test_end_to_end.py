@@ -329,11 +329,13 @@ def test_species_matched_by_reported_name(tmp_path):
         if i < 6:
             add(2700 + i, denmark, 'inat', '420', 'Circus hudsonius', '420')
     add(2790, new_york, 'inat', '420', 'Circus cyaneus hudsonius', '420')  # links the two names
-    # two records of a second species split from the name, which iNat does not report by name, next to iNat's
-    # plain records: too few to set them aside (fixed place, so that all fall in one region)
-    for i in range(21):
-        rows.append([f'o{3300 + i}', '', '1', '2021', '5', str(1 + i), '57.0000', '-4.0000', '', 'inat', 'false',
-                     '212', '419', 'Circus cyaneus cinereus' if i >= 19 else 'Circus cyaneus', '9430' if i >= 19 else '419'])
+    # two records of a second species split from the name, which iNat does not report by name, among 47 votes
+    # next to iNat's plain records: too few to set them aside (fixed place, so that all fall in one region)
+    for i in range(66):
+        name, taxon = (('Circus cyaneus', '419') if i < 19 else ('Circus cyaneus cyaneus', '9419') if i < 39
+                       else ('Circus hudsonius', '420') if i < 64 else ('Circus cyaneus cinereus', '9430'))
+        rows.append([f'o{3300 + i}', '', '1', '2021', '5', str(1 + i % 28), '57.0000', '-4.0000', '', 'inat', 'false',
+                     '212', '420' if taxon == '420' else '419', name, taxon])
     maryland = (39.0, -76.5)
     for i in range(40):
         # a trinomial that GBIF matched only to the binomial's species links nothing: the atlas's Red-eyed
@@ -347,7 +349,7 @@ def test_species_matched_by_reported_name(tmp_path):
         # eBird names one species split from the name (Bornean) but not the other one (Northern): its plain
         # records in China are not votes for the name's own species
         add(3000 + i, china, EBIRD, '423', 'Enicurus leschenaulti', '423')
-        if i < 8:
+        if i < 3:
             add(3100 + i, china, 'inat', '423', 'Enicurus leschenaulti sinensis', '9425')
         if i < 10:
             add(3200 + i, borneo, EBIRD, '424', 'Enicurus borneensis', '424')
@@ -459,11 +461,14 @@ def test_species_matched_by_reported_name(tmp_path):
     harriers = sp[sp.birdnet_id.isin(['BN40022', 'BN40023'])].assign(lat=lambda d: d.cell.map(lat))
     harriers = harriers.assign(lng=lambda d: d.cell.map(lng))
     assert harriers[(harriers.lat > 50) & (harriers.lng > 0)].groupby('birdnet_id').k.sum().to_dict() == {'BN40022': 80, 'BN40023': 6}
-    assert harriers[(harriers.lat > 50) & (harriers.lng < 0)].groupby('birdnet_id').k.sum().to_dict() == {'BN40022': 19}
+    assert harriers[(harriers.lat > 50) & (harriers.lng < 0)].groupby('birdnet_id').k.sum().to_dict() == {'BN40022': 39, 'BN40023': 25}
+    regions = pd.read_parquet(f'{tmp_path}/t/name_regions.parquet')
+    scotland = regions[(regions.name == 'Circus cyaneus') & (regions.region == h3.str_to_int(h3.latlng_to_cell(57.0, -4.0, 2)))]
+    assert scotland.birdnet_id.tolist() == ['BN40022']  # the region's lumping datasets keep the Hen Harrier
     vireos = sp[sp.birdnet_id.isin(['BN40024', 'BN40025'])]
     assert vireos.groupby('birdnet_id').k.sum().to_dict() == {'BN40024': 40, 'BN40025': 21}
     forktails = sp[sp.birdnet_id.isin(['BN40027', 'BN40028', 'BN40029'])]
-    assert forktails.groupby('birdnet_id').k.sum().to_dict() == {'BN40028': 11, 'BN40029': 48}
+    assert forktails.groupby('birdnet_id').k.sum().to_dict() == {'BN40028': 11, 'BN40029': 43}
     chiffchaffs = sp[sp.birdnet_id.isin(['BN40013', 'BN40014'])]
     assert chiffchaffs.groupby('birdnet_id').k.sum().to_dict() == {'BN40013': 40, 'BN40014': 20}
     geese = sp[sp.birdnet_id.isin(['BN40011', 'BN40012'])]
