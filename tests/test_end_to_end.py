@@ -272,8 +272,8 @@ def test_species_matched_by_reported_name(tmp_path):
         # genus change: the stage-2 key 402 has no records; eBird records have no species key, iNat uses the old key 403
         add(400 + i, europe, EBIRD, '', 'Thinornis dubius', '9499')
         add(500 + i, europe, 'inat', '403', 'Charadrius dubius', '403')
-        # hooded crow, a former subspecies: GBIF files it under the carrion crow key 404
-        add(600 + i, sweden, 'inat', '404', 'Corvus corone cornix' if i < 10 else 'Corvus corone', '404')
+        # hooded crow, a former subspecies: GBIF files it under the carrion crow key 404 as subspecies 9404
+        add(600 + i, sweden, 'inat', '404', 'Corvus corone cornix' if i < 10 else 'Corvus corone', '9404' if i < 10 else '404')
         add(700 + i, spain, 'inat', '404', 'Corvus corone corone' if i < 10 else 'Corvus corone', '404')
     for i in range(40):
         # a split that eBird reports under the lumped name: other datasets use the name of the split species
@@ -329,6 +329,14 @@ def test_species_matched_by_reported_name(tmp_path):
         if i < 6:
             add(2700 + i, denmark, 'inat', '420', 'Circus hudsonius', '420')
     add(2790, new_york, 'inat', '420', 'Circus cyaneus hudsonius', '420')  # links the two names
+    maryland = (39.0, -76.5)
+    for i in range(40):
+        # a trinomial that GBIF matched only to the binomial's species links nothing: the atlas's Red-eyed
+        # Vireos do not become White-eyed Vireos where iNat reports many of those
+        add(2800 + i, maryland, 'atlas', '421', 'Vireo olivaceus', '421')
+        if i < 20:
+            add(2900 + i, maryland, 'inat', '422', 'Vireo griseus', '422')
+    add(2990, maryland, 'inat', '421', 'Vireo olivaceus griseus', '421')
     for i in range(10):  # a species eBird's dataset leaves out, where eBird has checklists
         add(1900 + i, europe, 'inat', '413', 'Ara ambiguus', '413')
     for i in range(30):  # a garden count uploaded under one observer name: 30 places on one date
@@ -365,6 +373,8 @@ def test_species_matched_by_reported_name(tmp_path):
         dict(birdnet_id='BN40021', scientific_name='Piaya mexicana', taxon_group='Aves', gbif_key=''),
         dict(birdnet_id='BN40022', scientific_name='Circus cyaneus', taxon_group='Aves', gbif_key='419'),
         dict(birdnet_id='BN40023', scientific_name='Circus hudsonius', taxon_group='Aves', gbif_key='420'),
+        dict(birdnet_id='BN40024', scientific_name='Vireo olivaceus', taxon_group='Aves', gbif_key='421'),
+        dict(birdnet_id='BN40025', scientific_name='Vireo griseus', taxon_group='Aves', gbif_key='422'),
     ]).to_csv(tmp_path / 'species.csv', index=False)
     # labelled recordings: 8 Western Marsh Wrens in Oregon, 6 Marsh Wrens in Ohio, one without coordinates,
     # 3 Marsh Wrens in Medford (next to Oregon's region; too few for a vote, but all one species)
@@ -424,6 +434,8 @@ def test_species_matched_by_reported_name(tmp_path):
     assert cuckoos.groupby('birdnet_id').k.sum().to_dict() == {'BN40020': 40, 'BN40021': 10}  # recordings decide
     harriers = sp[sp.birdnet_id.isin(['BN40022', 'BN40023'])].assign(lat=lambda d: d.cell.map(lat))
     assert harriers[harriers.lat > 50].groupby('birdnet_id').k.sum().to_dict() == {'BN40022': 80, 'BN40023': 6}
+    vireos = sp[sp.birdnet_id.isin(['BN40024', 'BN40025'])]
+    assert vireos.groupby('birdnet_id').k.sum().to_dict() == {'BN40024': 40, 'BN40025': 21}
     chiffchaffs = sp[sp.birdnet_id.isin(['BN40013', 'BN40014'])]
     assert chiffchaffs.groupby('birdnet_id').k.sum().to_dict() == {'BN40013': 40, 'BN40014': 20}
     geese = sp[sp.birdnet_id.isin(['BN40011', 'BN40012'])]

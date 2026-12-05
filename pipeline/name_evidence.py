@@ -16,7 +16,9 @@ and the species each can mean come from two places:
 
 - the stage-1 output: a reported name with a subspecies epithet that is a model
   species ("Corvus corone cornix" -> *Corvus cornix*) links "Corvus corone" to the
-  Hooded Crow;
+  Hooded Crow, if GBIF matched the trinomial as a name of its own (a subspecies, or a
+  synonym of the species it became); "Vireo olivaceus griseus", which GBIF matched to
+  the Red-eyed Vireo, links nothing;
 - ``--splits``, a table ``reported_name, scientific_name`` for splits that no
   subspecies record in the download shows.
 
@@ -33,6 +35,8 @@ from __future__ import annotations
 import argparse
 import pathlib
 
+from pipeline.gbif_targets import known_trinomial_sql
+
 MIN_SPLIT = 5
 
 
@@ -44,12 +48,17 @@ def build(map_dir: str, species_csv: str, records: str, out_csv: str, splits: st
 
     con = duckdb.connect(config={'threads': threads, 'memory_limit': mem})
     files = sorted(str(p) for p in pathlib.Path(map_dir).glob('part_*.parquet'))
-    species = con.execute(f"SELECT birdnet_id, scientific_name FROM read_csv_auto('{species_csv}', all_varchar=true)").df()
+    species = con.execute(f"SELECT * FROM read_csv_auto('{species_csv}', all_varchar=true)").df()
+    if 'gbif_key' not in species:
+        species['gbif_key'] = None
+    species = species[['birdnet_id', 'scientific_name', 'gbif_key']]
     ids = dict(zip(species.scientific_name, species.birdnet_id))
     con.register('species', species)
+    map_cols = [r[0] for r in con.execute(f"DESCRIBE SELECT * FROM read_parquet('{files[0]}')").fetchall()]
+    known = 'AND ' + known_trinomial_sql('try_cast(s.gbif_key AS INTEGER)') if 'taxon_key' in map_cols else ''
     links = con.execute(f"""SELECT DISTINCT m.name, s.birdnet_id
         FROM read_parquet({files!r}) m JOIN species s ON s.scientific_name = split_part(m.name, ' ', 1) || ' ' || m.subsp
-        WHERE m.subsp IS NOT NULL AND m.name <> s.scientific_name""").df()
+        WHERE m.subsp IS NOT NULL AND m.name <> s.scientific_name {known}""").df()
     if splits:
         extra = pd.read_csv(splits)
         missing = sorted(set(extra.scientific_name) - set(ids))

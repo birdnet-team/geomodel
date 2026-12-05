@@ -58,6 +58,10 @@ stage 1 kept the reported name, stage 3 assigns each record
 1. by its reported name, if that is the scientific name or an alias of exactly one
    model species. A subspecies that is now a species is matched by genus and
    subspecies epithet: "Corvus corone cornix" is a Hooded Crow (*Corvus cornix*).
+   Such records link the binomial to that species only if GBIF matched the trinomial
+   as a name of its own, a subspecies or a synonym of the species it became. GBIF
+   matched the two records of "Vireo olivaceus griseus" to the Red-eyed Vireo, as no
+   such subspecies exists, so they do not link it to the White-eyed Vireo.
    A binomial without subspecies that has such a split species goes by a vote in the
    H3 resolution-2 region. Four kinds of record vote: records of the binomial with
    a subspecies that is a model species, records under the name of a species split
@@ -94,7 +98,7 @@ reported name means in a region: the Western Marsh Wren is reported as "Cistotho
 palustris" throughout. `--name-evidence` adds votes from outside the download: a CSV
 `name, region, birdnet_id, n` with the number of records of a model species in an
 H3 resolution-2 region, counted for the reported name that covers it.
-`data/name_evidence.csv` holds these counts for 330 reported names. It is made from
+`data/name_evidence.csv` holds these counts for 295 reported names. It is made from
 the coordinates of sound recordings that are labelled in the model's taxonomy:
 
 ```bash
@@ -104,7 +108,8 @@ python -m pipeline.name_evidence data/gbif_map data/species.csv recordings.parqu
 
 The names and the species each can mean come from the subspecies records in the
 stage-1 output and from `data/name_splits.csv` (`reported_name, scientific_name`),
-which lists splits that no subspecies record shows. Where these recordings alone
+which lists splits that no subspecies record shows, including former subspecies whose
+trinomial GBIF does not know. Where these recordings alone
 reach the vote rule (at least 5 and a majority), they decide the region: records under
 a split name follow the taxonomy of their dataset, which can draw the split elsewhere
 (records named "Piaya mexicana" in Veracruz, where the model's Mexican Squirrel Cuckoo

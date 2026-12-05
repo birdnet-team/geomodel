@@ -104,6 +104,19 @@ LIST_LIKE = 15  # bird records per observer-day from which a dataset counts as l
 BULK_CELLS = 20  # an observer with records in this many resolution-5 cells on one date is not one person
 
 
+def known_trinomial_sql(child_key: str) -> str:
+    """SQL condition: GBIF matched the record's trinomial as a name of its own.
+
+    A real trinomial matches below species rank ("Circus cyaneus hudsonius") or as a
+    synonym of the species it became ("Corvus corone cornix" -> key of *Corvus cornix*,
+    the model species' key ``child_key``). A trinomial that GBIF matched only to the
+    binomial's species ("Vireo olivaceus griseus") is a typing or labelling error and
+    must not link the binomial to another species. ``taxon_key`` 0 (unknown) passes.
+    """
+    return (f'(m.taxon_key IS DISTINCT FROM m.species_key OR m.taxon_key = 0 '
+            f'OR m.species_key = {child_key})')
+
+
 def h3_parent_sql(res: int) -> str:
     """SQL expression for the H3 parent of ``cell6`` at a coarser resolution.
 
@@ -188,15 +201,19 @@ def build(map_dir: str, species_csv: str, out_dir: str, *, half_life: float = 10
         # Subspecies raised to species: genus + subspecies epithet names a model species
         # ("Corvus corone cornix" -> Corvus cornix). Per region, these records also decide
         # where the plain binomial means which species: where most records of "Corvus corone"
-        # with a subspecies are cornix, the ones without are Hooded Crows too.
+        # with a subspecies are cornix, the ones without are Hooded Crows too. Only trinomials
+        # that GBIF knows count (known_trinomial_sql).
         name_of = 'n.birdnet_id'
         joins = 'LEFT JOIN names n USING (name)'
         if has_subsp:
             trinomial = "split_part(m.name, ' ', 1) || ' ' || m.subsp"
+            known = ('AND ' + known_trinomial_sql('k.species_key') if 'taxon_key' in map_cols else '')
             con.execute(f"""CREATE TABLE name_vote AS
                 SELECT m.name, {region} AS region, s.birdnet_id, count(*) AS c, 'subspecies' AS kind
                 FROM read_parquet({files!r}) m JOIN names s ON s.name = {trinomial}
-                WHERE {where} AND m.subsp IS NOT NULL GROUP BY ALL""")
+                LEFT JOIN (SELECT birdnet_id, min(species_key) AS species_key FROM tax GROUP BY 1) k
+                  ON k.birdnet_id = s.birdnet_id
+                WHERE {where} AND m.subsp IS NOT NULL {known} GROUP BY ALL""")
             # Datasets on an older taxonomy report a split species under the lumped name
             # without a subspecies ("Setophaga petechia" for the American Yellow Warbler).
             # Two more kinds of record vote on such a name: records under the name of a
