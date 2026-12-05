@@ -1,6 +1,6 @@
 """Evidence for reported names that cover several model species.
 
-    python -m pipeline.name_evidence MAP_DIR SPECIES_CSV RECORDS OUT_CSV [--splits data/name_splits.csv]
+    python -m pipeline.name_evidence MAP_DIR SPECIES_CSV RECORDS OUT_CSV [--splits data/name_splits.csv] [--threads 4] [--mem 4GB]
 
 Some datasets report a split species under the name it had before the split, without
 a subspecies: eBird's checklists on GBIF report the American Yellow Warbler as
@@ -36,12 +36,13 @@ import pathlib
 MIN_SPLIT = 5
 
 
-def build(map_dir: str, species_csv: str, records: str, out_csv: str, splits: str | None = None) -> None:
+def build(map_dir: str, species_csv: str, records: str, out_csv: str, splits: str | None = None,
+          threads: int = 4, mem: str = '4GB') -> None:
     import duckdb
     import h3
     import pandas as pd
 
-    con = duckdb.connect()
+    con = duckdb.connect(config={'threads': threads, 'memory_limit': mem})
     files = sorted(str(p) for p in pathlib.Path(map_dir).glob('part_*.parquet'))
     species = con.execute(f"SELECT birdnet_id, scientific_name FROM read_csv_auto('{species_csv}', all_varchar=true)").df()
     ids = dict(zip(species.scientific_name, species.birdnet_id))
@@ -85,8 +86,10 @@ def main() -> None:
     parser.add_argument('records', help='parquet table of labelled records: birdnet_id, lat, lon')
     parser.add_argument('out', help='output CSV for gbif_targets --name-evidence')
     parser.add_argument('--splits', help='CSV (reported_name, scientific_name) of splits without subspecies records')
+    parser.add_argument('--threads', type=int, default=4)
+    parser.add_argument('--mem', default='4GB', help='DuckDB memory limit')
     args = parser.parse_args()
-    build(args.map_dir, args.species_csv, args.records, args.out, args.splits)
+    build(args.map_dir, args.species_csv, args.records, args.out, args.splits, args.threads, args.mem)
 
 
 if __name__ == '__main__':

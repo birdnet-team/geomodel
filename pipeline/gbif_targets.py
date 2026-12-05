@@ -338,11 +338,14 @@ def build(map_dir: str, species_csv: str, out_dir: str, *, half_life: float = 10
     if bird_source == 'tiered':
         # datasets whose bird records come as lists: many species per observer-day (observer,
         # date and cell, as in the counts; bulk uploads left out)
+        # (two GROUP BYs instead of count(DISTINCT ...), which cannot spill to disk)
         con.execute(f"""CREATE TEMP TABLE list_like AS SELECT dataset_key FROM (
-            SELECT dataset_key,
-                   count(*) / count(DISTINCT ({observer}, {h3_parent_sql(H3_RES)}, year, month, day)) AS per_day
-            FROM read_parquet({files!r}) {not_bulk}
-            WHERE class_key = {AVES_CLASS_KEY} AND {where} GROUP BY dataset_key)
+            SELECT dataset_key, sum(n) / count(*) AS per_day FROM (
+                SELECT dataset_key, count(*) AS n
+                FROM read_parquet({files!r}) {not_bulk}
+                WHERE class_key = {AVES_CLASS_KEY} AND {where}
+                GROUP BY dataset_key, {observer}, {h3_parent_sql(H3_RES)}, year, month, day)
+            GROUP BY dataset_key)
             WHERE per_day >= {LIST_LIKE} AND dataset_key <> '{EBIRD_DATASET}'""")
         print(f'list-like bird datasets (>= {LIST_LIKE} records per observer-day):',
               con.execute('SELECT count(*) FROM list_like').fetchone()[0], f'{time.time() - start:.0f} s', flush=True)
