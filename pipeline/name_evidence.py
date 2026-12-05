@@ -28,7 +28,10 @@ Both the split species and the species that kept the name get rows, so each regi
 goes to the one recorded there most. A record of the species that kept the name
 counts only if its source (column ``source`` of ``RECORDS``, if present) has at
 least 5 records of the split species: a source that does not label the split
-species uses the name for both.
+species uses the name for both. Where several species were split from a name, it
+counts in a region only if the source labels each split species recorded in that
+region: Xeno-canto labels the Bornean Forktail but files the Northern Forktail of
+China under "Enicurus leschenaulti", which is the Javan Forktail.
 """
 from __future__ import annotations
 
@@ -80,6 +83,15 @@ def build(map_dir: str, species_csv: str, records: str, out_csv: str, splits: st
     labelled = counts.groupby(['source', 'birdnet_id']).n.sum().rename('total').reset_index()
     splits_it = own.merge(labelled[labelled.total >= MIN_SPLIT], left_on='split', right_on='birdnet_id')[['name', 'own', 'source']]
     own_votes = splits_it.drop_duplicates().merge(counts, left_on=['own', 'source'], right_on=['birdnet_id', 'source'])
+    # In a region, such a label counts only if the source also labels each split species recorded there:
+    # an archive that splits off one species of a name but not another uses the name for the other one too.
+    present = own.merge(counts, left_on='split', right_on='birdnet_id')[['name', 'region', 'split']].drop_duplicates()
+    labels = labelled[labelled.total >= MIN_SPLIT][['source', 'birdnet_id']].rename(columns={'birdnet_id': 'split'})
+    need = present.merge(own_votes[['name', 'region', 'source']].drop_duplicates(), on=['name', 'region'])
+    need = need.merge(labels.assign(has=True), on=['source', 'split'], how='left')
+    blind = need[need.has.isna()][['name', 'region', 'source']].drop_duplicates().assign(blind=True)
+    own_votes = own_votes.merge(blind, on=['name', 'region', 'source'], how='left')
+    own_votes = own_votes[own_votes.blind.isna()].drop(columns='blind')
     split_votes = links.merge(counts, on='birdnet_id')
     out = (pd.concat([split_votes, own_votes])[['name', 'region', 'birdnet_id', 'n']]
            .groupby(['name', 'region', 'birdnet_id']).n.sum().reset_index().sort_values(['name', 'region', 'birdnet_id']))

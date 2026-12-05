@@ -375,26 +375,31 @@ def test_species_matched_by_reported_name(tmp_path):
         dict(birdnet_id='BN40023', scientific_name='Circus hudsonius', taxon_group='Aves', gbif_key='420'),
         dict(birdnet_id='BN40024', scientific_name='Vireo olivaceus', taxon_group='Aves', gbif_key='421'),
         dict(birdnet_id='BN40025', scientific_name='Vireo griseus', taxon_group='Aves', gbif_key='422'),
+        dict(birdnet_id='BN40026', scientific_name='Piaya insulana', taxon_group='Aves', gbif_key=''),
     ]).to_csv(tmp_path / 'species.csv', index=False)
     # labelled recordings: 8 Western Marsh Wrens in Oregon, 6 Marsh Wrens in Ohio, one without coordinates,
     # 3 Marsh Wrens in Medford (next to Oregon's region; too few for a vote, but all one species)
     # archive A labels both species; archive B does not label the split one, so its Marsh Wrens in Oregon say nothing
-    # squirrel cuckoos: 6 Common in Veracruz, 6 Mexican on the Pacific slope (archive A)
+    # squirrel cuckoos: 6 Common in Veracruz, 6 Mexican on the Pacific slope (archive A); archive C labels a
+    # second species split from Piaya cayana (6 in Kenya) but not the Mexican one, so its 6 Common in Jalisco
+    # say nothing there
     jalisco = (20.7, -103.3)
     pd.DataFrame(dict(birdnet_id=['BN40010'] * 8 + ['BN40009'] * 7 + ['BN40009'] * 3 + ['BN40009'] * 20
-                      + ['BN40020'] * 6 + ['BN40021'] * 6,
+                      + ['BN40020'] * 6 + ['BN40021'] * 6 + ['BN40026'] * 6 + ['BN40020'] * 6,
                       lat=[oregon[0]] * 8 + [ohio[0]] * 6 + [None] + [medford[0]] * 3 + [oregon[0]] * 20
-                      + [veracruz[0]] * 6 + [jalisco[0]] * 6,
+                      + [veracruz[0]] * 6 + [jalisco[0]] * 6 + [kenya[0]] * 6 + [jalisco[0]] * 6,
                       lon=[oregon[1]] * 8 + [ohio[1]] * 6 + [None] + [medford[1]] * 3 + [oregon[1]] * 20
-                      + [veracruz[1]] * 6 + [jalisco[1]] * 6,
-                      source=['A'] * 18 + ['B'] * 20 + ['A'] * 12)).to_parquet(tmp_path / 'recordings.parquet')
+                      + [veracruz[1]] * 6 + [jalisco[1]] * 6 + [kenya[1]] * 6 + [jalisco[1]] * 6,
+                      source=['A'] * 18 + ['B'] * 20 + ['A'] * 12 + ['C'] * 12)).to_parquet(tmp_path / 'recordings.parquet')
     (tmp_path / 'splits.csv').write_text('reported_name,scientific_name\nCistothorus palustris,Cistothorus paludicola\n'
-                                         'Piaya cayana,Piaya mexicana\n')
+                                         'Piaya cayana,Piaya mexicana\nPiaya cayana,Piaya insulana\n')
     run('-m', 'pipeline.name_evidence', f'{tmp_path}/map', f'{tmp_path}/species.csv', f'{tmp_path}/recordings.parquet',
         f'{tmp_path}/evidence.csv', '--splits', f'{tmp_path}/splits.csv')
     ev = pd.read_csv(tmp_path / 'evidence.csv')
     wren = ev[ev.name == 'Cistothorus palustris'].groupby('birdnet_id').n.sum().to_dict()
     assert wren == {'BN40010': 8, 'BN40009': 9}
+    pacific = ev[(ev.name == 'Piaya cayana') & (ev.region == h3.latlng_to_cell(*jalisco, 2))]
+    assert dict(zip(pacific.birdnet_id, pacific.n)) == {'BN40021': 6}
     assert set(ev.name) == {'Cistothorus palustris', 'Piaya cayana'}  # only names whose species have recordings
     run('-m', 'pipeline.gbif_targets', f'{tmp_path}/map', f'{tmp_path}/species.csv', f'{tmp_path}/t',
         '--effort', 'naturalist', '--name-evidence', f'{tmp_path}/evidence.csv', '--threads', '1', '--mem', '1GB')
