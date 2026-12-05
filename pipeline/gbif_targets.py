@@ -72,11 +72,16 @@ assigned, in this order,
    ("Anser fabalis rossicus": Tundra Bean Goose) or else for its own species. eBird's
    checklists report the American Yellow Warbler as "Setophaga petechia": where other
    datasets report "Setophaga aestiva" these are American Yellow Warblers, where they
-   report Caribbean subspecies of *petechia*, Mangrove Warblers;
-2. by its species key, to the model species that the name-matched records with that
+   report Caribbean subspecies of *petechia*, Mangrove Warblers. Labelled recordings
+   (``--name-evidence``) that reach the vote rule on their own decide the region; a
+   region with fewer votes, all for one species, takes that species; other regions
+   without enough votes follow the decided regions within two rings;
+2. without a reported name, by the name of its species key, with that name's region
+   vote (an atlas that publishes a lumped GBIF key lumps);
+3. by its species key, to the model species that the name-matched records with that
    key belong to: in the same H3 resolution-2 region if any there, else overall (so
    a lumped key is split by place: moorhens in Europe, gallinules in the Americas);
-3. by its species key through the stage-2 table, for keys no name-matched record explains.
+4. by its species key through the stage-2 table, for keys no name-matched record explains.
 
 Outputs in ``OUT_DIR``:
 
@@ -228,10 +233,19 @@ def build(map_dir: str, species_csv: str, out_dir: str, *, half_life: float = 10
             # the votes and the decisions, for review
             con.execute(f"""COPY (SELECT name, region, birdnet_id, kind, sum(c) AS votes FROM name_vote
                 GROUP BY ALL ORDER BY ALL) TO '{out}/name_votes.parquet' (FORMAT parquet)""")
+            # Recordings labelled in the model's taxonomy decide a region on their own when they
+            # reach the vote rule: records under a split name follow the taxonomy of their
+            # dataset, which may draw the split elsewhere ("Piaya mexicana" for Gulf-slope birds).
+            evidence_rule = ("WHERE kind = 'evidence'" if name_evidence else 'WHERE FALSE')
+            con.execute(f"""CREATE TABLE name_region_top AS
+                SELECT name, region, arg_max(birdnet_id, c) AS birdnet_id, 'evidence' AS how
+                FROM (SELECT name, region, birdnet_id, sum(c) AS c FROM name_vote {evidence_rule} GROUP BY ALL)
+                GROUP BY ALL HAVING sum(c) >= 5 AND 2 * max(c) > sum(c)""")
             con.execute("""CREATE OR REPLACE TABLE name_vote AS
                 SELECT name, region, birdnet_id, sum(c) AS c FROM name_vote GROUP BY ALL""")
-            con.execute("""CREATE TABLE name_region_top AS
+            con.execute("""INSERT INTO name_region_top
                 SELECT name, region, arg_max(birdnet_id, c) AS birdnet_id, 'vote' AS how FROM name_vote
+                WHERE (name, region) NOT IN (SELECT (name, region) FROM name_region_top)
                 GROUP BY ALL HAVING sum(c) >= 5 AND 2 * max(c) > sum(c)""")
             # A region without enough votes takes the species that the decided regions within
             # two rings of it voted for, if one has the majority: splits follow geography.
@@ -239,7 +253,13 @@ def build(map_dir: str, species_csv: str, out_dir: str, *, half_life: float = 10
             for lumped, reg, bid, c in con.execute("""SELECT v.name, v.region, v.birdnet_id, t.c FROM name_region_top v
                     JOIN (SELECT name, region, sum(c) AS c FROM name_vote GROUP BY ALL) t USING (name, region)""").fetchall():
                 decided.setdefault(lumped, {})[h3.int_to_str(reg)] = (bid, c)
-            filled = []
+            # A region with fewer votes that all name one species keeps that species: neighbours
+            # across a range boundary (the Andes, say) do not outvote its own records.
+            few = con.execute("""SELECT name, region, any_value(birdnet_id) FROM name_vote
+                WHERE (name, region) NOT IN (SELECT (name, region) FROM name_region_top)
+                GROUP BY ALL HAVING sum(c) >= 2 AND count(DISTINCT birdnet_id) = 1""").fetchall()
+            own = {(lumped, h3.int_to_str(reg)) for lumped, reg, _ in few}
+            filled = [(lumped, reg, bid, 'few votes') for lumped, reg, bid in few]
             for lumped, regions in decided.items():
                 nearby = {}
                 for reg, (bid, c) in regions.items():
@@ -250,10 +270,10 @@ def build(map_dir: str, species_csv: str, out_dir: str, *, half_life: float = 10
                             nearby[near_reg][bid] += c if near_reg in first else c / 2
                 for reg, votes in nearby.items():
                     best = max(votes, key=votes.get)
-                    if 2 * votes[best] > sum(votes.values()):
-                        filled.append((lumped, h3.str_to_int(reg), best))
+                    if 2 * votes[best] > sum(votes.values()) and (lumped, reg) not in own:
+                        filled.append((lumped, h3.str_to_int(reg), best, 'neighbours'))
             if filled:
-                con.executemany("INSERT INTO name_region_top VALUES (?, ?::UBIGINT, ?, 'neighbours')", filled)
+                con.executemany("INSERT INTO name_region_top VALUES (?, ?::UBIGINT, ?, ?)", filled)
             con.execute(f"COPY (SELECT * FROM name_region_top ORDER BY ALL) TO '{out}/name_regions.parquet' (FORMAT parquet)")
             changed = con.execute("""SELECT count(*), count(DISTINCT v.name) FROM name_region_top v
                                      LEFT JOIN names n USING (name) WHERE n.birdnet_id IS DISTINCT FROM v.birdnet_id""").fetchone()
@@ -286,9 +306,24 @@ def build(map_dir: str, species_csv: str, out_dir: str, *, half_life: float = 10
         print(f'name matching: {con.execute("SELECT count(*) FROM key_top").fetchone()[0]} species keys explained by '
               f'reported names, {moved} of them assigned to another species than in the stage-2 table',
               f'{time.time() - start:.0f} s', flush=True)
-        source = f"""(SELECT m.*, coalesce({name_of}, r.birdnet_id, k.birdnet_id, t0.birdnet_id) AS bid
+        # A record without a name is reported under its key, so it means the key's own species
+        # name; where that name is split by region, the region's vote applies as for a record
+        # under that name (a lumping atlas lumps). Datasets that report the winning species by
+        # name keep theirs, as above.
+        keyed = ''
+        if has_subsp:
+            con.execute("""CREATE TABLE key_name AS SELECT t.species_key, s.scientific_name AS name
+                FROM tax t JOIN read_csv_auto('{}', all_varchar=true) s USING (birdnet_id)""".format(species_csv))
+            keyed = """CASE WHEN m.name IS NULL AND uk.birdnet_id IS NULL THEN vk.birdnet_id END, """
+            joins_key = f"""LEFT JOIN key_name kn ON kn.species_key = m.species_key
+            LEFT JOIN name_region_top vk ON vk.name = kn.name AND vk.region = {region}
+            LEFT JOIN splits_it uk ON uk.dataset_key = m.dataset_key AND uk.birdnet_id = vk.birdnet_id"""
+        else:
+            joins_key = ''
+        source = f"""(SELECT m.*, coalesce({name_of}, {keyed}r.birdnet_id, k.birdnet_id, t0.birdnet_id) AS bid
             FROM read_parquet({files!r}) m
             {joins}
+            {joins_key}
             LEFT JOIN key_region_top r ON r.species_key = m.species_key AND r.region = {region}
             LEFT JOIN key_top k ON k.species_key = m.species_key
             LEFT JOIN tax t0 ON t0.species_key = m.species_key)"""

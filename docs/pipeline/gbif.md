@@ -71,11 +71,15 @@ stage 1 kept the reported name, stage 3 assigns each record
    that has records under the name of the species that won: eBird reports the
    Iberian Chiffchaff as "Phylloscopus ibericus", so its "Phylloscopus collybita"
    is the Common Chiffchaff everywhere;
-2. otherwise by its species key, to the model species that the name-matched records
+2. without a reported name, by the name of its species key: where that name is split
+   by region, the region's vote applies as above. A bird atlas that publishes GBIF's
+   key for Northern Red-billed Hornbill in South Africa, where GBIF still lumps it with
+   the Southern Red-billed Hornbill, reports Southern Red-billed Hornbills;
+3. otherwise by its species key, to the model species that the name-matched records
    with that key belong to, in the same H3 resolution-2 region if there are any there
    and overall if not. A lumped key is split by place this way: moorhens in Europe,
    gallinules in the Americas;
-3. otherwise by its species key through the stage-2 table.
+4. otherwise by its species key through the stage-2 table.
 
 #### Evidence for split names
 
@@ -95,14 +99,18 @@ python -m pipeline.name_evidence data/gbif_map data/species.csv recordings.parqu
 
 The names and the species each can mean come from the subspecies records in the
 stage-1 output and from `data/name_splits.csv` (`reported_name, scientific_name`),
-which lists splits that no subspecies record shows. A region without enough votes
-takes the species that the decided regions within two rings of it voted for, if one
-has the majority.
+which lists splits that no subspecies record shows. Where these recordings alone
+reach the vote rule (at least 5 and a majority), they decide the region: records under
+a split name follow the taxonomy of their dataset, which can draw the split elsewhere
+(records named "Piaya mexicana" in Veracruz, where the model's Mexican Squirrel Cuckoo
+does not occur). A region with fewer votes, all for one species, takes that species.
+Any other region without enough votes takes the species that the decided regions
+within two rings of it voted for, if one has the majority.
 
 Stage 3 writes the votes and the decisions next to the targets for review:
 `name_votes.parquet` (`name, region, birdnet_id, kind, votes`, with `kind` one of
 `subspecies`, `split name`, `other subspecies`, `evidence`) and `name_regions.parquet`
-(`name, region, birdnet_id, how`, with `how` either `vote` or `neighbours`). Regions
+(`name, region, birdnet_id, how`, with `how` one of `evidence`, `vote`, `few votes`, `neighbours`). Regions
 are H3 resolution-2 indexes.
 
 ### Observer-days

@@ -277,11 +277,24 @@ def test_species_matched_by_reported_name(tmp_path):
         if i < 10:
             add(1000 + i, new_york, 'inat', '407', 'Setophaga petechia aestiva' if i == 0 else 'Setophaga aestiva', '407')
             add(1100 + i, jamaica, 'inat', '406', 'Setophaga petechia eoa', '406')
-    oregon, seattle, ohio = (45.5, -122.7), (47.6, -122.3), (40.0, -83.0)
+    oregon, seattle, ohio, medford = (45.5, -122.7), (47.6, -122.3), (40.0, -83.0), (42.3, -122.9)
     for i in range(40):
         # a split with no trace in the download: recordings outside it say which species lives where
-        for j, place in enumerate((oregon, seattle, ohio)):
+        for j, place in enumerate((oregon, seattle, ohio, medford)):
             add(1200 + 100 * j + i, place, EBIRD, '408', 'Cistothorus palustris', '408')
+    south_africa, veracruz = (-24.0, 26.0), (19.0, -96.7)
+    for i in range(40):
+        # an atlas that reports GBIF's lumped key without a name: in the south it means the southern species,
+        # although iNat, which names both, keeps its few northern-named records
+        add(2000 + i, south_africa, 'atlas', '416', '', '416')
+        if i < 10:
+            add(2100 + i, south_africa, 'inat', '417', 'Tockus rufirostris', '417')
+            add(2200 + i, south_africa, 'inat', '416', 'Tockus erythrorhynchus', '416')
+        # records under a split name that follow a broader concept than the model's: labelled recordings win
+        add(2300 + i, veracruz, EBIRD, '418', 'Piaya cayana', '418')
+        if i < 10:
+            add(2400 + i, veracruz, 'inat', '418', 'Piaya mexicana', '418')
+    add(2290, south_africa, 'inat', '417', 'Tockus erythrorhynchus rufirostris', '417')  # links the two names
     poland = (52.2, 21.0)
     for i in range(40):
         # a subspecies under another name than the species it became: GBIF's key says which species it is
@@ -330,20 +343,31 @@ def test_species_matched_by_reported_name(tmp_path):
         dict(birdnet_id='BN40017', scientific_name='Cyornis banyumas', taxon_group='Aves', gbif_key='415'),
         dict(birdnet_id='BN40012', scientific_name='Anser serrirostris', taxon_group='Aves', gbif_key='410'),
         dict(birdnet_id='BN40010', scientific_name='Cistothorus paludicola', taxon_group='Aves', gbif_key=''),
+        dict(birdnet_id='BN40018', scientific_name='Tockus erythrorhynchus', taxon_group='Aves', gbif_key='416'),
+        dict(birdnet_id='BN40019', scientific_name='Tockus rufirostris', taxon_group='Aves', gbif_key='417'),
+        dict(birdnet_id='BN40020', scientific_name='Piaya cayana', taxon_group='Aves', gbif_key='418'),
+        dict(birdnet_id='BN40021', scientific_name='Piaya mexicana', taxon_group='Aves', gbif_key=''),
     ]).to_csv(tmp_path / 'species.csv', index=False)
-    # labelled recordings: 8 Western Marsh Wrens in Oregon, 6 Marsh Wrens in Ohio, one without coordinates
+    # labelled recordings: 8 Western Marsh Wrens in Oregon, 6 Marsh Wrens in Ohio, one without coordinates,
+    # 3 Marsh Wrens in Medford (next to Oregon's region; too few for a vote, but all one species)
     # archive A labels both species; archive B does not label the split one, so its Marsh Wrens in Oregon say nothing
-    pd.DataFrame(dict(birdnet_id=['BN40010'] * 8 + ['BN40009'] * 7 + ['BN40009'] * 20,
-                      lat=[oregon[0]] * 8 + [ohio[0]] * 6 + [None] + [oregon[0]] * 20,
-                      lon=[oregon[1]] * 8 + [ohio[1]] * 6 + [None] + [oregon[1]] * 20,
-                      source=['A'] * 15 + ['B'] * 20)).to_parquet(tmp_path / 'recordings.parquet')
-    (tmp_path / 'splits.csv').write_text('reported_name,scientific_name\nCistothorus palustris,Cistothorus paludicola\n')
+    # squirrel cuckoos: 6 Common in Veracruz, 6 Mexican on the Pacific slope (archive A)
+    jalisco = (20.7, -103.3)
+    pd.DataFrame(dict(birdnet_id=['BN40010'] * 8 + ['BN40009'] * 7 + ['BN40009'] * 3 + ['BN40009'] * 20
+                      + ['BN40020'] * 6 + ['BN40021'] * 6,
+                      lat=[oregon[0]] * 8 + [ohio[0]] * 6 + [None] + [medford[0]] * 3 + [oregon[0]] * 20
+                      + [veracruz[0]] * 6 + [jalisco[0]] * 6,
+                      lon=[oregon[1]] * 8 + [ohio[1]] * 6 + [None] + [medford[1]] * 3 + [oregon[1]] * 20
+                      + [veracruz[1]] * 6 + [jalisco[1]] * 6,
+                      source=['A'] * 18 + ['B'] * 20 + ['A'] * 12)).to_parquet(tmp_path / 'recordings.parquet')
+    (tmp_path / 'splits.csv').write_text('reported_name,scientific_name\nCistothorus palustris,Cistothorus paludicola\n'
+                                         'Piaya cayana,Piaya mexicana\n')
     run('-m', 'pipeline.name_evidence', f'{tmp_path}/map', f'{tmp_path}/species.csv', f'{tmp_path}/recordings.parquet',
         f'{tmp_path}/evidence.csv', '--splits', f'{tmp_path}/splits.csv')
     ev = pd.read_csv(tmp_path / 'evidence.csv')
-    wren = ev[ev.name == 'Cistothorus palustris'].set_index('birdnet_id').n.to_dict()
-    assert wren == {'BN40010': 8, 'BN40009': 6}
-    assert set(ev.name) == {'Cistothorus palustris'}  # only names whose species have recordings
+    wren = ev[ev.name == 'Cistothorus palustris'].groupby('birdnet_id').n.sum().to_dict()
+    assert wren == {'BN40010': 8, 'BN40009': 9}
+    assert set(ev.name) == {'Cistothorus palustris', 'Piaya cayana'}  # only names whose species have recordings
     run('-m', 'pipeline.gbif_targets', f'{tmp_path}/map', f'{tmp_path}/species.csv', f'{tmp_path}/t',
         '--effort', 'naturalist', '--name-evidence', f'{tmp_path}/evidence.csv', '--threads', '1', '--mem', '1GB')
     sp = pd.read_parquet(f'{tmp_path}/t/species_res5.parquet')
@@ -361,10 +385,16 @@ def test_species_matched_by_reported_name(tmp_path):
     warblers = sp[sp.birdnet_id.isin(['BN40007', 'BN40008'])].assign(lat=lambda d: d.cell.map(lat))
     assert warblers[warblers.lat > 30].groupby('birdnet_id').k.sum().to_dict() == {'BN40008': 50}  # New York
     assert warblers[warblers.lat < 30].groupby('birdnet_id').k.sum().to_dict() == {'BN40007': 50}  # Jamaica
-    wrens = sp[sp.birdnet_id.isin(['BN40009', 'BN40010'])].assign(lng=lambda d: d.cell.map(lng))
-    # Oregon by its evidence, Seattle by the decided region next to it, Ohio stays with the reported name
-    assert wrens[wrens.lng < -100].groupby('birdnet_id').k.sum().to_dict() == {'BN40010': 80}
+    wrens = sp[sp.birdnet_id.isin(['BN40009', 'BN40010'])].assign(lng=lambda d: d.cell.map(lng), lat=lambda d: d.cell.map(lat))
+    # Oregon by its evidence, Seattle by the decided region next to it, Ohio stays with the reported name,
+    # Medford by its own few recordings although it borders Oregon's region
+    assert wrens[(wrens.lng < -100) & (wrens.lat > 44)].groupby('birdnet_id').k.sum().to_dict() == {'BN40010': 80}
+    assert wrens[(wrens.lng < -100) & (wrens.lat < 44)].groupby('birdnet_id').k.sum().to_dict() == {'BN40009': 40}
     assert wrens[wrens.lng > -100].groupby('birdnet_id').k.sum().to_dict() == {'BN40009': 40}
+    hornbills = sp[sp.birdnet_id.isin(['BN40018', 'BN40019'])]
+    assert hornbills.groupby('birdnet_id').k.sum().to_dict() == {'BN40018': 10, 'BN40019': 51}  # atlas: southern
+    cuckoos = sp[sp.birdnet_id.isin(['BN40020', 'BN40021'])]
+    assert cuckoos.groupby('birdnet_id').k.sum().to_dict() == {'BN40020': 40, 'BN40021': 10}  # recordings decide
     chiffchaffs = sp[sp.birdnet_id.isin(['BN40013', 'BN40014'])]
     assert chiffchaffs.groupby('birdnet_id').k.sum().to_dict() == {'BN40013': 40, 'BN40014': 20}
     geese = sp[sp.birdnet_id.isin(['BN40011', 'BN40012'])]
