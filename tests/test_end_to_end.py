@@ -329,6 +329,11 @@ def test_species_matched_by_reported_name(tmp_path):
         if i < 6:
             add(2700 + i, denmark, 'inat', '420', 'Circus hudsonius', '420')
     add(2790, new_york, 'inat', '420', 'Circus cyaneus hudsonius', '420')  # links the two names
+    # two records of a second species split from the name, which iNat does not report by name, next to iNat's
+    # plain records: too few to set them aside (fixed place, so that all fall in one region)
+    for i in range(21):
+        rows.append([f'o{3300 + i}', '', '1', '2021', '5', str(1 + i), '57.0000', '-4.0000', '', 'inat', 'false',
+                     '212', '419', 'Circus cyaneus cinereus' if i >= 19 else 'Circus cyaneus', '9430' if i >= 19 else '419'])
     maryland = (39.0, -76.5)
     for i in range(40):
         # a trinomial that GBIF matched only to the binomial's species links nothing: the atlas's Red-eyed
@@ -389,6 +394,7 @@ def test_species_matched_by_reported_name(tmp_path):
         dict(birdnet_id='BN40027', scientific_name='Enicurus leschenaulti', taxon_group='Aves', gbif_key='423'),
         dict(birdnet_id='BN40028', scientific_name='Enicurus borneensis', taxon_group='Aves', gbif_key='424'),
         dict(birdnet_id='BN40029', scientific_name='Enicurus sinensis', taxon_group='Aves', gbif_key=''),
+        dict(birdnet_id='BN40030', scientific_name='Circus cinereus', taxon_group='Aves', gbif_key=''),
     ]).to_csv(tmp_path / 'species.csv', index=False)
     # labelled recordings: 8 Western Marsh Wrens in Oregon, 6 Marsh Wrens in Ohio, one without coordinates,
     # 3 Marsh Wrens in Medford (next to Oregon's region; too few for a vote, but all one species)
@@ -451,7 +457,9 @@ def test_species_matched_by_reported_name(tmp_path):
     cuckoos = sp[sp.birdnet_id.isin(['BN40020', 'BN40021'])]
     assert cuckoos.groupby('birdnet_id').k.sum().to_dict() == {'BN40020': 40, 'BN40021': 10}  # recordings decide
     harriers = sp[sp.birdnet_id.isin(['BN40022', 'BN40023'])].assign(lat=lambda d: d.cell.map(lat))
-    assert harriers[harriers.lat > 50].groupby('birdnet_id').k.sum().to_dict() == {'BN40022': 80, 'BN40023': 6}
+    harriers = harriers.assign(lng=lambda d: d.cell.map(lng))
+    assert harriers[(harriers.lat > 50) & (harriers.lng > 0)].groupby('birdnet_id').k.sum().to_dict() == {'BN40022': 80, 'BN40023': 6}
+    assert harriers[(harriers.lat > 50) & (harriers.lng < 0)].groupby('birdnet_id').k.sum().to_dict() == {'BN40022': 19}
     vireos = sp[sp.birdnet_id.isin(['BN40024', 'BN40025'])]
     assert vireos.groupby('birdnet_id').k.sum().to_dict() == {'BN40024': 40, 'BN40025': 21}
     forktails = sp[sp.birdnet_id.isin(['BN40027', 'BN40028', 'BN40029'])]
