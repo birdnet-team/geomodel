@@ -354,6 +354,23 @@ def test_species_matched_by_reported_name(tmp_path):
         if i < 10:
             add(3200 + i, borneo, EBIRD, '424', 'Enicurus borneensis', '424')
     add(3290, borneo, 'inat', '423', 'Enicurus leschenaulti borneensis', '9424')
+    # a domestic form: iNat files pet ferrets in the Netherlands as "Mustela putorius furo" and names
+    # "Mustela furo" in New Zealand, where only feral ferrets live; its plain polecat records in the
+    # Netherlands keep the atlas's records with the polecat (fixed places, one region each)
+    def mammal(obs, where, dataset, name, taxon):
+        rows.append([f'o{obs}', '', '1', '2021', '5', str(1 + obs % 28), f'{where[0]:.4f}', f'{where[1]:.4f}', '',
+                     dataset, 'false', '359', '425', name, taxon])
+    netherlands, new_zealand = (52.8, 5.5), (-41.3, 174.8)
+    for i in range(30):
+        mammal(3400 + i, netherlands, 'atlas', 'Mustela putorius', '425')
+        if i < 12:
+            mammal(3500 + i, netherlands, 'inat', 'Mustela putorius furo', '9426')
+        if i < 5:
+            mammal(3600 + i, netherlands, 'inat', 'Mustela putorius', '425')
+        if i < 20:
+            mammal(3700 + i, new_zealand, 'atlas', 'Mustela putorius', '425')
+        if i < 10:
+            mammal(3800 + i, new_zealand, 'inat', 'Mustela furo', '425')
     for i in range(10):  # a species eBird's dataset leaves out, where eBird has checklists
         add(1900 + i, europe, 'inat', '413', 'Ara ambiguus', '413')
     for i in range(30):  # a garden count uploaded under one observer name: 30 places on one date
@@ -397,6 +414,8 @@ def test_species_matched_by_reported_name(tmp_path):
         dict(birdnet_id='BN40028', scientific_name='Enicurus borneensis', taxon_group='Aves', gbif_key='424'),
         dict(birdnet_id='BN40029', scientific_name='Enicurus sinensis', taxon_group='Aves', gbif_key=''),
         dict(birdnet_id='BN40030', scientific_name='Circus cinereus', taxon_group='Aves', gbif_key=''),
+        dict(birdnet_id='BN40031', scientific_name='Mustela putorius', taxon_group='Mammalia', gbif_key='425'),
+        dict(birdnet_id='BN40032', scientific_name='Mustela furo', taxon_group='Mammalia', gbif_key=''),
     ]).to_csv(tmp_path / 'species.csv', index=False)
     # labelled recordings: 8 Western Marsh Wrens in Oregon, 6 Marsh Wrens in Ohio, one without coordinates,
     # 3 Marsh Wrens in Medford (next to Oregon's region; too few for a vote, but all one species)
@@ -422,13 +441,15 @@ def test_species_matched_by_reported_name(tmp_path):
     pacific = ev[(ev.name == 'Piaya cayana') & (ev.region == h3.latlng_to_cell(*jalisco, 2))]
     assert dict(zip(pacific.birdnet_id, pacific.n)) == {'BN40021': 6}
     assert set(ev.name) == {'Cistothorus palustris', 'Piaya cayana'}  # only names whose species have recordings
+    (tmp_path / 'domestic.csv').write_text('birdnet_id\nBN40032\n')
     run('-m', 'pipeline.gbif_targets', f'{tmp_path}/map', f'{tmp_path}/species.csv', f'{tmp_path}/t',
-        '--effort', 'naturalist', '--name-evidence', f'{tmp_path}/evidence.csv', '--threads', '1', '--mem', '1GB')
+        '--effort', 'naturalist', '--name-evidence', f'{tmp_path}/evidence.csv', '--domestic', f'{tmp_path}/domestic.csv',
+        '--threads', '1', '--mem', '1GB')
     sp = pd.read_parquet(f'{tmp_path}/t/species_res5.parquet')
     # in parts by observer and by cell: the same counts
     run('-m', 'pipeline.gbif_targets', f'{tmp_path}/map', f'{tmp_path}/species.csv', f'{tmp_path}/t3',
-        '--effort', 'naturalist', '--name-evidence', f'{tmp_path}/evidence.csv', '--threads', '1', '--mem', '1GB',
-        '--chunks', '3')
+        '--effort', 'naturalist', '--name-evidence', f'{tmp_path}/evidence.csv', '--domestic', f'{tmp_path}/domestic.csv',
+        '--threads', '1', '--mem', '1GB', '--chunks', '3')
     for name in ('species', 'effort'):
         a, b = (pd.read_parquet(f'{tmp_path}/{t}/{name}_res5.parquet') for t in ('t', 't3'))
         by = ['cell', 'week', 'grp'] + (['birdnet_id'] if name == 'species' else [])
@@ -469,6 +490,9 @@ def test_species_matched_by_reported_name(tmp_path):
     assert vireos.groupby('birdnet_id').k.sum().to_dict() == {'BN40024': 40, 'BN40025': 21}
     forktails = sp[sp.birdnet_id.isin(['BN40027', 'BN40028', 'BN40029'])]
     assert forktails.groupby('birdnet_id').k.sum().to_dict() == {'BN40028': 11, 'BN40029': 43}
+    ferrets = sp[sp.birdnet_id.isin(['BN40031', 'BN40032'])].assign(north=lambda d: d.cell.map(lat) > 0)
+    assert ferrets.groupby(['north', 'birdnet_id']).k.sum().to_dict() == {
+        (True, 'BN40031'): 35, (True, 'BN40032'): 12, (False, 'BN40032'): 30}  # polecats, pets; feral ferrets
     chiffchaffs = sp[sp.birdnet_id.isin(['BN40013', 'BN40014'])]
     assert chiffchaffs.groupby('birdnet_id').k.sum().to_dict() == {'BN40013': 40, 'BN40014': 20}
     geese = sp[sp.birdnet_id.isin(['BN40011', 'BN40012'])]

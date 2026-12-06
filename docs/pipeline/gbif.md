@@ -118,6 +118,15 @@ Any other region without enough votes takes the species that the decided regions
 within two rings of it went to, each weighted by its votes for that species, if one
 has the majority.
 
+Domestic forms split from a wild species need one more rule. Pets are recorded where
+people live, so in the Netherlands many records of "Mustela putorius furo" (Domestic
+Ferret) surround the plain "Mustela putorius" records of polecats, and in France
+records of "Canis familiaris" outnumber those of wolves. `--domestic data/domestic_forms.csv`
+lists the domestic forms (dog, cat, ferret). They get no votes in a region where the
+wild species has records under its own name or recordings, so there the plain name
+stays with the wild species. Elsewhere, for example for "Mustela putorius" in New Zealand,
+where only feral ferrets live, the votes stand.
+
 Stage 3 writes the votes and the decisions next to the targets for review:
 `name_votes.parquet` (`name, region, birdnet_id, kind, votes`, with `kind` one of
 `subspecies`, `split name`, `other subspecies`, `own name`, `evidence`) and `name_regions.parquet`

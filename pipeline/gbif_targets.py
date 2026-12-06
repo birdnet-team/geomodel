@@ -77,7 +77,10 @@ assigned, in this order,
    report Caribbean subspecies of *petechia*, Mangrove Warblers. Labelled recordings
    (``--name-evidence``) that reach the vote rule on their own decide the region; a
    region with fewer votes, all for one species, takes that species; other regions
-   without enough votes follow the decided regions within two rings;
+   without enough votes follow the decided regions within two rings. Domestic forms
+   (``--domestic``) get no votes in a region where the wild species has records under
+   its own name or recordings: there, "Mustela putorius" is the European Polecat, even
+   where many pet ferrets are reported as "Mustela putorius furo";
 2. without a reported name, by the name of its species key, with that name's region
    vote (an atlas that publishes a lumped GBIF key lumps);
 3. by its species key, to the model species that the name-matched records with that
@@ -131,7 +134,8 @@ def h3_parent_sql(res: int) -> str:
 def build(map_dir: str, species_csv: str, out_dir: str, *, half_life: float = 10.0, ref_year: int = 2026,
           min_year: int = 0, max_year: int = 0, effort: str = 'naturalist', bird_source: str = 'tiered',
           min_ebird: int = 5, threads: int = 8, mem: str = '24GB', temp_limit: str = '300GB',
-          limit_files: int = 0, name_evidence: str | None = None, chunks: int = 1) -> None:
+          limit_files: int = 0, name_evidence: str | None = None, domestic: str | None = None,
+          chunks: int = 1) -> None:
     import duckdb
     import h3
 
@@ -281,6 +285,18 @@ def build(map_dir: str, species_csv: str, out_dir: str, *, half_life: float = 10
                 WHERE NOT EXISTS (SELECT 1 FROM split_here h WHERE h.name = o.name AND h.region = o.region
                     AND (o.dataset_key, h.child) NOT IN (SELECT (dataset_key, birdnet_id) FROM splits_it))
                 GROUP BY ALL""")
+            if domestic:
+                # Pets and farm animals are recorded where people live. Where the wild species is
+                # recorded under its own name or in recordings, records of its name without a
+                # subspecies are of the wild species, however many domestic records surround them
+                # (ferrets around the polecats of the Netherlands, dogs around the wolves of France).
+                con.execute(f"""CREATE TEMP TABLE domestic AS
+                    SELECT DISTINCT birdnet_id FROM read_csv_auto('{domestic}', all_varchar=true)""")
+                dropped = con.execute("""DELETE FROM name_vote v WHERE v.birdnet_id IN (SELECT birdnet_id FROM domestic)
+                    AND EXISTS (SELECT 1 FROM name_vote w JOIN names n ON n.name = w.name AND n.birdnet_id = w.birdnet_id
+                        WHERE w.name = v.name AND w.region = v.region AND w.kind IN ('own name', 'evidence')
+                          AND w.birdnet_id NOT IN (SELECT birdnet_id FROM domestic))""").fetchone()[0]
+                print(f'domestic forms: {dropped} region votes left out where the wild species is recorded', flush=True)
             # the votes and the decisions, for review
             con.execute(f"""COPY (SELECT name, region, birdnet_id, kind, sum(c) AS votes FROM name_vote
                 GROUP BY ALL ORDER BY ALL) TO '{out}/name_votes.parquet' (FORMAT parquet)""")
@@ -517,6 +533,8 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument('--min-ebird', type=int, default=5, help='observer-days needed by prefer-ebird and tiered')
     parser.add_argument('--name-evidence', help='CSV (name, region, birdnet_id, n): records of a model species '
                         'in an H3 resolution-2 region that vote on what a reported name means there')
+    parser.add_argument('--domestic', help='CSV with a birdnet_id column: domestic forms, which get no name '
+                        'votes in a region where the wild species is recorded under its own name')
     parser.add_argument('--limit-files', type=int, default=0, help='read only the first N parts (tests)')
     parser.add_argument('--threads', type=int, default=8)
     parser.add_argument('--mem', default='24GB', help='DuckDB memory limit')
@@ -526,7 +544,7 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     build(args.map_dir, args.species_csv, args.out, half_life=args.half_life, ref_year=args.ref_year,
           min_year=args.min_year, max_year=args.max_year, effort=args.effort, bird_source=args.bird_source,
-          min_ebird=args.min_ebird, name_evidence=args.name_evidence, threads=args.threads,
+          min_ebird=args.min_ebird, name_evidence=args.name_evidence, domestic=args.domestic, threads=args.threads,
           mem=args.mem, temp_limit=args.temp_limit, limit_files=args.limit_files, chunks=args.chunks)
 
 
