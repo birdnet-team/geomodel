@@ -128,7 +128,17 @@ records of "Canis familiaris" outnumber those of wolves. `--domestic data/domest
 lists the domestic forms (dog, cat, ferret). They get no votes in a region where the
 wild species has records under its own name or recordings, so there the plain name
 stays with the wild species. Elsewhere, for example for "Mustela putorius" in New Zealand,
-where only feral ferrets live, the votes stand.
+where only feral ferrets live, the votes stand. A domestic form takes a region only by
+the vote rule, not with fewer votes or from its neighbours: two dog records in Norway
+leave its "Canis lupus" records with the wolf.
+
+A name that is no model species' name or alias belongs to a species outside the model.
+"Limenitis camilla" (White Admiral) is linked to the Southern White Admiral by a
+subspecies record, and "Junonia coenia" (Common Buckeye) to the Gray Buckeye. Such a
+name casts no votes, and its records do not teach what its GBIF key means. Its records
+go by their key: to the key's species if that is a model species, otherwise nowhere.
+Votes in a few regions would otherwise carry all records of the key to the related
+species, worldwide.
 
 A subspecies label can also be wrong. 21 European datasets file 326 Little Bitterns as
 "Ixobrychus minutus dubius", the subspecies that became the Black-backed Bittern of

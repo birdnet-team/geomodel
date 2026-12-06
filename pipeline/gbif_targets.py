@@ -81,14 +81,16 @@ assigned, in this order,
    without enough votes follow the decided regions within two rings. Domestic forms
    (``--domestic``) get no votes in a region where the wild species has records under
    its own name or recordings: there, "Mustela putorius" is the European Polecat, even
-   where many pet ferrets are reported as "Mustela putorius furo". A subspecies record
+   where many pet ferrets are reported as "Mustela putorius furo"; they take a region
+   only by the vote rule. A subspecies record
    names a split species only within 3,000 km of the species' records under its own
-   name or in recordings, if it has any;
+   name or in recordings, if it has any. A name of no model species casts no votes;
 2. without a reported name, by the name of its species key, with that name's region
    vote (an atlas that publishes a lumped GBIF key lumps);
 3. by its species key, to the model species that the name-matched records with that
-   key belong to: in the same H3 resolution-2 region if any there, else overall (so
-   a lumped key is split by place: moorhens in Europe, gallinules in the Americas);
+   key belong to (records under a model species' name only): in the same H3 resolution-2
+   region if any there, else overall (so a lumped key is split by place: moorhens in
+   Europe, gallinules in the Americas);
 4. by its species key through the stage-2 table, for keys no name-matched record explains.
 
 Outputs in ``OUT_DIR``:
@@ -333,6 +335,13 @@ def build(map_dir: str, species_csv: str, out_dir: str, *, half_life: float = 10
                         WHERE w.name = v.name AND w.region = v.region AND w.kind IN ('own name', 'evidence')
                           AND w.birdnet_id NOT IN (SELECT birdnet_id FROM domestic))""").fetchone()[0]
                 print(f'domestic forms: {dropped} region votes left out where the wild species is recorded', flush=True)
+            # A name that is no model species' name or alias belongs to a species outside the model
+            # ("Limenitis camilla", the White Admiral, linked to the Southern White Admiral by a
+            # subspecies record). Its records do not go to a related species by vote: through its
+            # GBIF key, the votes of a few regions would carry all its records worldwide. They go
+            # by their key alone, to the key's species if that is a model species.
+            dropped = con.execute("DELETE FROM name_vote WHERE name NOT IN (SELECT name FROM names)").fetchone()[0]
+            print(f'names outside the model: {dropped} region votes left out', flush=True)
             # the votes and the decisions, for review
             con.execute(f"""COPY (SELECT name, region, birdnet_id, kind, sum(c) AS votes FROM name_vote
                 GROUP BY ALL ORDER BY ALL) TO '{out}/name_votes.parquet' (FORMAT parquet)""")
@@ -362,8 +371,11 @@ def build(map_dir: str, species_csv: str, out_dir: str, *, half_life: float = 10
             few = con.execute("""SELECT name, region, any_value(birdnet_id) FROM name_vote
                 WHERE (name, region) NOT IN (SELECT (name, region) FROM name_region_top)
                 GROUP BY ALL HAVING sum(c) >= 2 AND count(DISTINCT birdnet_id) = 1""").fetchall()
+            # A domestic form takes the records of a wild species' name only in a region decided by
+            # its votes: two dog records do not make Norway's 2,500 "Canis lupus" records dogs.
+            dom = {r[0] for r in con.execute('SELECT birdnet_id FROM domestic').fetchall()} if domestic else set()
             own = {(lumped, h3.int_to_str(reg)) for lumped, reg, _ in few}
-            filled = [(lumped, reg, bid, 'few votes') for lumped, reg, bid in few]
+            filled = [(lumped, reg, bid, 'few votes') for lumped, reg, bid in few if bid not in dom]
             for lumped, regions in decided.items():
                 nearby = {}
                 for reg, (bid, c) in regions.items():
@@ -374,7 +386,7 @@ def build(map_dir: str, species_csv: str, out_dir: str, *, half_life: float = 10
                             nearby[near_reg][bid] += c if near_reg in first else c / 2
                 for reg, votes in nearby.items():
                     best = max(votes, key=votes.get)
-                    if 2 * votes[best] > sum(votes.values()) and (lumped, reg) not in own:
+                    if 2 * votes[best] > sum(votes.values()) and (lumped, reg) not in own and best not in dom:
                         filled.append((lumped, h3.str_to_int(reg), best, 'neighbours'))
             if filled:
                 con.executemany("INSERT INTO name_region_top VALUES (?, ?::UBIGINT, ?, ?)", filled)
@@ -393,11 +405,14 @@ def build(map_dir: str, species_csv: str, out_dir: str, *, half_life: float = 10
                 LEFT JOIN name_region_top v ON v.name = m.name AND v.region = {region}
                 LEFT JOIN splits_it u ON u.dataset_key = m.dataset_key AND u.birdnet_id = v.birdnet_id
                 LEFT JOIN names n ON n.name = m.name""")
-        # what the name-matched records of each species key are, per region
+        # what the name-matched records of each species key are, per region; only records under a model
+        # species' name count, so that a subspecies record does not make a key outside the model
+        # (the White Admiral's) mean the species the subspecies became
         con.execute(f"""CREATE TABLE key_region AS
             SELECT species_key, {region} AS region, {name_of} AS birdnet_id, count(*) AS c
             FROM read_parquet({files!r}) m {joins}
-            WHERE {where} AND species_key IS NOT NULL AND {name_of} IS NOT NULL GROUP BY ALL""")
+            WHERE {where} AND species_key IS NOT NULL AND {name_of} IS NOT NULL AND n.birdnet_id IS NOT NULL
+            GROUP BY ALL""")
         con.execute("""CREATE TABLE key_region_top AS
             SELECT species_key, region, arg_max(birdnet_id, c) AS birdnet_id FROM key_region GROUP BY ALL""")
         con.execute("""CREATE TABLE key_top AS

@@ -373,6 +373,11 @@ def test_species_matched_by_reported_name(tmp_path):
             mammal(3700 + i, new_zealand, 'atlas', 'Mustela putorius', '425')
         if i < 10:
             mammal(3800 + i, new_zealand, 'inat', 'Mustela furo', '425')
+        # southern Sweden: 3 ferret records do not make the atlas's 20 polecats ferrets
+        if i < 20:
+            mammal(3850 + i, (56.0, 15.0), 'atlas', 'Mustela putorius', '425')
+        if i < 3:
+            mammal(3880 + i, (56.0, 15.0), 'inat', 'Mustela furo', '425')
     # a subspecies label far from where its species lives: an atlas in France files a few Little Bitterns
     # under the Australian subspecies; the Black-backed Bittern is recorded by name only in Australia
     france, victoria = (46.5, 0.5), (-37.8, 145.0)
@@ -398,6 +403,19 @@ def test_species_matched_by_reported_name(tmp_path):
             plover(4300 + i, taiwan, 'tw', 'Charadrius alexandrinus dealbatus', '9428')
         if i < 5:
             plover(4400 + i, guangdong, EBIRD, 'Anarhynchus dealbatus', '428')
+    # a name outside the model: the White Admiral is no model species, and one subspecies record links its name
+    # to the Southern White Admiral; its records stay out, in Provence among Southern White Admirals and in England
+    provence, england = (43.7, 6.0), (52.0, -1.0)
+    def admiral(obs, where, dataset, name, key, taxon):
+        rows.append([f'o{obs}', '', '1', '2021', '6', str(1 + obs % 28), f'{where[0]:.4f}', f'{where[1]:.4f}', '',
+                     dataset, 'false', '216', key, name, taxon])
+    for i in range(30):
+        admiral(4500 + i, provence, 'atlas', 'Limenitis camilla', '429', '429')
+        admiral(4600 + i, england, 'atlas', 'Limenitis camilla', '429', '429')
+        if i < 20:
+            admiral(4700 + i, provence, 'inat', 'Limenitis reducta', '430', '430')
+        if i < 6:
+            admiral(4800 + i, provence, 'inat', 'Limenitis camilla reducta', '429', '9431')
     for i in range(10):  # a species eBird's dataset leaves out, where eBird has checklists
         add(1900 + i, europe, 'inat', '413', 'Ara ambiguus', '413')
     for i in range(30):  # a garden count uploaded under one observer name: 30 places on one date
@@ -449,6 +467,7 @@ def test_species_matched_by_reported_name(tmp_path):
              aliases='Charadrius alexandrinus'),
         dict(birdnet_id='BN40036', scientific_name='Anarhynchus dealbatus', taxon_group='Aves', gbif_key='428',
              aliases='Charadrius dealbatus'),
+        dict(birdnet_id='BN40037', scientific_name='Limenitis reducta', taxon_group='Insecta', gbif_key='430'),
     ]).to_csv(tmp_path / 'species.csv', index=False)
     # labelled recordings: 8 Western Marsh Wrens in Oregon, 6 Marsh Wrens in Ohio, one without coordinates,
     # 3 Marsh Wrens in Medford (next to Oregon's region; too few for a vote, but all one species)
@@ -525,11 +544,13 @@ def test_species_matched_by_reported_name(tmp_path):
     assert forktails.groupby('birdnet_id').k.sum().to_dict() == {'BN40028': 11, 'BN40029': 43}
     ferrets = sp[sp.birdnet_id.isin(['BN40031', 'BN40032'])].assign(north=lambda d: d.cell.map(lat) > 0)
     assert ferrets.groupby(['north', 'birdnet_id']).k.sum().to_dict() == {
-        (True, 'BN40031'): 35, (True, 'BN40032'): 14, (False, 'BN40032'): 30}  # polecats, pets; feral ferrets
+        (True, 'BN40031'): 55, (True, 'BN40032'): 17, (False, 'BN40032'): 30}  # polecats, pets; feral ferrets
     bitterns = sp[sp.birdnet_id.isin(['BN40033', 'BN40034'])].assign(north=lambda d: d.cell.map(lat) > 0)
     assert bitterns.groupby(['north', 'birdnet_id']).k.sum().to_dict() == {(True, 'BN40033'): 30, (False, 'BN40034'): 10}
     plovers = sp[sp.birdnet_id.isin(['BN40035', 'BN40036'])].assign(lng=lambda d: d.cell.map(lng))
     assert plovers[plovers.lng > 118].groupby('birdnet_id').k.sum().to_dict() == {'BN40035': 50, 'BN40036': 7}
+    admirals = sp[sp.birdnet_id == 'BN40037'].assign(north=lambda d: d.cell.map(lat) > 48)
+    assert admirals.groupby('north').k.sum().to_dict() == {False: 26}  # by name and subspecies, none in England
     chiffchaffs = sp[sp.birdnet_id.isin(['BN40013', 'BN40014'])]
     assert chiffchaffs.groupby('birdnet_id').k.sum().to_dict() == {'BN40013': 40, 'BN40014': 20}
     geese = sp[sp.birdnet_id.isin(['BN40011', 'BN40012'])]
