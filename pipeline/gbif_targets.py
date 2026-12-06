@@ -71,7 +71,8 @@ assigned, in this order,
    records with any other subspecies, which count for the species of their GBIF key
    ("Anser fabalis rossicus": Tundra Bean Goose) or else for its own species, and its
    records without a subspecies from datasets that report by name each split species
-   with votes in the region, which count for its own species. eBird's
+   with votes in the region, which count for its own species, as do these datasets'
+   records under the other names of its own species. eBird's
    checklists report the American Yellow Warbler as "Setophaga petechia": where other
    datasets report "Setophaga aestiva" these are American Yellow Warblers, where they
    report Caribbean subspecies of *petechia*, Mangrove Warblers. Labelled recordings
@@ -289,7 +290,10 @@ def build(map_dir: str, species_csv: str, out_dir: str, *, half_life: float = 10
             # lump: eBird has "Phylloscopus ibericus", so its "Phylloscopus collybita" is the Common
             # Chiffchaff. Such datasets' records of the name without a subspecies vote for the
             # name's own species, so a few records under the split name do not outvote them
-            # ("Circus hudsonius" in Denmark, where "Circus cyaneus" is the Hen Harrier).
+            # ("Circus hudsonius" in Denmark, where "Circus cyaneus" is the Hen Harrier). Their
+            # records under another name of that species vote as well: eBird reports the Kentish
+            # Plover as "Anarhynchus alexandrinus", 50,000 records in Taiwan that say what the
+            # plain "Charadrius alexandrinus" of other datasets is there.
             # Where several species were split from a name, a dataset's records vote in a region only
             # if it reports each split species found there (a tenth of the region's votes so far):
             # eBird's dataset reports the Bornean Forktail but files China's Northern Forktail under
@@ -305,11 +309,13 @@ def build(map_dir: str, species_csv: str, out_dir: str, *, half_life: float = 10
                         SELECT name, region, birdnet_id AS child, sum(c) AS c FROM name_vote
                         GROUP BY name, region, birdnet_id))
                 WHERE (name, child) IN (SELECT (parent, child) FROM split) AND 10 * c >= total""")
+            con.execute("""CREATE TEMP TABLE own_names AS SELECT DISTINCT p.parent, o.name FROM split p
+                JOIN names n ON n.name = p.parent JOIN names o ON o.birdnet_id = n.birdnet_id""")
             con.execute(f"""INSERT INTO name_vote
                 SELECT name, region, birdnet_id, sum(c), 'own name' FROM (
-                    SELECT m.dataset_key, m.name, {region} AS region, n.birdnet_id, count(*) AS c
-                    FROM read_parquet({files!r}) m JOIN names n ON n.name = m.name
-                    WHERE {where} AND m.subsp IS NULL AND (m.dataset_key, m.name) IN (
+                    SELECT m.dataset_key, a.parent AS name, {region} AS region, n.birdnet_id, count(*) AS c
+                    FROM read_parquet({files!r}) m JOIN own_names a ON a.name = m.name JOIN names n ON n.name = a.parent
+                    WHERE {where} AND m.subsp IS NULL AND (m.dataset_key, a.parent) IN (
                         SELECT (u.dataset_key, p.parent) FROM splits_it u JOIN split p ON p.child = u.birdnet_id)
                     GROUP BY ALL) o
                 WHERE NOT EXISTS (SELECT 1 FROM split_here h WHERE h.name = o.name AND h.region = o.region

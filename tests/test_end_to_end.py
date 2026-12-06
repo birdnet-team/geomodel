@@ -383,6 +383,21 @@ def test_species_matched_by_reported_name(tmp_path):
         if i < 10:
             rows.append([f'o{4000 + i}', '', '1', '2021', '6', str(1 + i % 28), f'{victoria[0]:.4f}', f'{victoria[1]:.4f}',
                          '', 'inat', 'false', '212', '426', 'Ixobrychus dubius', '426'])
+    # a name's own species under its current name: eBird reports Kentish Plovers in Taiwan as "Anarhynchus
+    # alexandrinus" and White-faced Plovers by name (in Guangdong); its Kentish records outvote another dataset's
+    # 7 White-faced subspecies records, so the atlas's plain "Charadrius alexandrinus" are Kentish Plovers
+    taiwan, guangdong = (24.7, 121.1), (23.0, 113.5)
+    def plover(obs, where, dataset, name, taxon):
+        rows.append([f'o{obs}', '', '1', '2021', str(1 + obs % 12), str(1 + obs % 28), f'{where[0]:.4f}',
+                     f'{where[1]:.4f}', '', dataset, 'false', '212', '427', name, taxon])
+    for i in range(30):
+        plover(4100 + i, taiwan, 'atlas', 'Charadrius alexandrinus', '427')
+        if i < 20:
+            plover(4200 + i, taiwan, EBIRD, 'Anarhynchus alexandrinus', '427')
+        if i < 7:
+            plover(4300 + i, taiwan, 'tw', 'Charadrius alexandrinus dealbatus', '9428')
+        if i < 5:
+            plover(4400 + i, guangdong, EBIRD, 'Anarhynchus dealbatus', '428')
     for i in range(10):  # a species eBird's dataset leaves out, where eBird has checklists
         add(1900 + i, europe, 'inat', '413', 'Ara ambiguus', '413')
     for i in range(30):  # a garden count uploaded under one observer name: 30 places on one date
@@ -430,6 +445,10 @@ def test_species_matched_by_reported_name(tmp_path):
         dict(birdnet_id='BN40032', scientific_name='Mustela furo', taxon_group='Mammalia', gbif_key=''),
         dict(birdnet_id='BN40033', scientific_name='Ixobrychus minutus', taxon_group='Aves', gbif_key='426'),
         dict(birdnet_id='BN40034', scientific_name='Ixobrychus dubius', taxon_group='Aves', gbif_key=''),
+        dict(birdnet_id='BN40035', scientific_name='Anarhynchus alexandrinus', taxon_group='Aves', gbif_key='427',
+             aliases='Charadrius alexandrinus'),
+        dict(birdnet_id='BN40036', scientific_name='Anarhynchus dealbatus', taxon_group='Aves', gbif_key='428',
+             aliases='Charadrius dealbatus'),
     ]).to_csv(tmp_path / 'species.csv', index=False)
     # labelled recordings: 8 Western Marsh Wrens in Oregon, 6 Marsh Wrens in Ohio, one without coordinates,
     # 3 Marsh Wrens in Medford (next to Oregon's region; too few for a vote, but all one species)
@@ -509,6 +528,8 @@ def test_species_matched_by_reported_name(tmp_path):
         (True, 'BN40031'): 35, (True, 'BN40032'): 14, (False, 'BN40032'): 30}  # polecats, pets; feral ferrets
     bitterns = sp[sp.birdnet_id.isin(['BN40033', 'BN40034'])].assign(north=lambda d: d.cell.map(lat) > 0)
     assert bitterns.groupby(['north', 'birdnet_id']).k.sum().to_dict() == {(True, 'BN40033'): 30, (False, 'BN40034'): 10}
+    plovers = sp[sp.birdnet_id.isin(['BN40035', 'BN40036'])].assign(lng=lambda d: d.cell.map(lng))
+    assert plovers[plovers.lng > 118].groupby('birdnet_id').k.sum().to_dict() == {'BN40035': 50, 'BN40036': 7}
     chiffchaffs = sp[sp.birdnet_id.isin(['BN40013', 'BN40014'])]
     assert chiffchaffs.groupby('birdnet_id').k.sum().to_dict() == {'BN40013': 40, 'BN40014': 20}
     geese = sp[sp.birdnet_id.isin(['BN40011', 'BN40012'])]

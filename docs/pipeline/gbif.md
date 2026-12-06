@@ -72,7 +72,10 @@ stage 1 kept the reported name, stage 3 assigns each record
    under the name of a species split from it, which count for the binomial's own
    species. Such a dataset does not lump, so its "Circus cyaneus" records in Denmark
    are Hen Harriers and outvote the few records there named "Circus hudsonius" (the
-   Northern Harrier of the Americas). The binomial goes to the species with the majority
+   Northern Harrier of the Americas). Their records under another name of the
+   binomial's own species count too: eBird reports the Kentish Plover as "Anarhynchus
+   alexandrinus", and its records in Taiwan show that the plain "Charadrius
+   alexandrinus" of other datasets there are Kentish Plovers. The binomial goes to the species with the majority
    if there are at least 5 votes. eBird's checklists report the American Yellow
    Warbler as "Setophaga petechia"; where other datasets report "Setophaga aestiva",
    these records are American Yellow Warblers, and where they report Caribbean
