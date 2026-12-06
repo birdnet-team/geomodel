@@ -101,7 +101,7 @@ reported name means in a region: the Western Marsh Wren is reported as "Cistotho
 palustris" throughout. `--name-evidence` adds votes from outside the download: a CSV
 `name, region, birdnet_id, n` with the number of records of a model species in an
 H3 resolution-2 region, counted for the reported name that covers it.
-`data/name_evidence.csv` holds these counts for 295 reported names. It is made from
+`data/name_evidence.csv` holds these counts for 307 reported names. It is made from
 the coordinates of sound recordings that are labelled in the model's taxonomy:
 
 ```bash
