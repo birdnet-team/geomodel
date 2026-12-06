@@ -80,7 +80,9 @@ assigned, in this order,
    without enough votes follow the decided regions within two rings. Domestic forms
    (``--domestic``) get no votes in a region where the wild species has records under
    its own name or recordings: there, "Mustela putorius" is the European Polecat, even
-   where many pet ferrets are reported as "Mustela putorius furo";
+   where many pet ferrets are reported as "Mustela putorius furo". A subspecies record
+   names a split species only within 3,000 km of the species' records under its own
+   name or in recordings, if it has any;
 2. without a reported name, by the name of its species key, with that name's region
    vote (an atlas that publishes a lumped GBIF key lumps);
 3. by its species key, to the model species that the name-matched records with that
@@ -105,6 +107,7 @@ H3_RES = 5
 EBIRD_DATASET = '4fa7b334-ce0d-4e88-aaae-2e0c138d049e'  # eBird Observation Dataset on GBIF
 LIST_LIKE = 15  # bird records per observer-day from which a dataset counts as list-like (--bird-source tiered)
 BULK_CELLS = 20  # an observer with records in this many resolution-5 cells on one date is not one person
+SUBSP_KM = 3000  # a subspecies record names a split species only this close to its records under its own name
 
 
 def known_trinomial_sql(child_key: str) -> str:
@@ -138,6 +141,7 @@ def build(map_dir: str, species_csv: str, out_dir: str, *, half_life: float = 10
           chunks: int = 1) -> None:
     import duckdb
     import h3
+    import numpy as np
 
     out = pathlib.Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -255,6 +259,32 @@ def build(map_dir: str, species_csv: str, out_dir: str, *, half_life: float = 10
                 FROM read_parquet({files!r}) m JOIN names n ON n.name = m.name
                 JOIN split p ON p.child = n.birdnet_id AND p.parent <> m.name
                 WHERE {where} GROUP BY ALL""")
+            # A subspecies record names a split species only within SUBSP_KM of a region where that
+            # species is recorded under its own name or in recordings: 326 records of "Ixobrychus
+            # minutus dubius" from 21 European datasets are Little Bitterns, not the Black-backed
+            # Bittern of Australia. They neither vote nor go to the split species. A species
+            # without such records keeps its subspecies records.
+            anchors = {}
+            for lumped, bid, reg in con.execute("""SELECT DISTINCT name, birdnet_id, region FROM name_vote
+                    WHERE kind IN ('split name', 'evidence')""").fetchall():
+                anchors.setdefault((lumped, bid), []).append(h3.cell_to_latlng(h3.int_to_str(reg)))
+            anchors = {k: np.radians(np.array(a)) for k, a in anchors.items()}
+            far = []
+            for lumped, bid, reg in con.execute("""SELECT DISTINCT v.name, v.birdnet_id, v.region FROM name_vote v
+                    LEFT JOIN names n USING (name)
+                    WHERE v.kind = 'subspecies' AND n.birdnet_id IS DISTINCT FROM v.birdnet_id""").fetchall():
+                a = anchors.get((lumped, bid))
+                if a is not None:
+                    lat, lng = np.radians(h3.cell_to_latlng(h3.int_to_str(reg)))
+                    hav = np.sin((a[:, 0] - lat) / 2) ** 2 + np.cos(lat) * np.cos(a[:, 0]) * np.sin((a[:, 1] - lng) / 2) ** 2
+                    if 12742 * np.arcsin(np.sqrt(hav.min())) > SUBSP_KM:
+                        far.append((lumped, reg, bid))
+            con.execute('CREATE TABLE far_subsp (name VARCHAR, region UBIGINT, birdnet_id VARCHAR)')
+            if far:
+                con.executemany('INSERT INTO far_subsp VALUES (?, ?::UBIGINT, ?)', far)
+                con.execute("""DELETE FROM name_vote v WHERE kind = 'subspecies'
+                    AND (name, region, birdnet_id) IN (SELECT (name, region, birdnet_id) FROM far_subsp)""")
+            print(f'subspecies records far from their species: {len(far)} name-region-species triples left out', flush=True)
             # A dataset that reports a species split from the name under its own name does not
             # lump: eBird has "Phylloscopus ibericus", so its "Phylloscopus collybita" is the Common
             # Chiffchaff. Such datasets' records of the name without a subspecies vote for the
@@ -350,8 +380,10 @@ def build(map_dir: str, species_csv: str, out_dir: str, *, half_life: float = 10
             # For the same reason the region's species applies only to datasets with fewer than
             # 5 records under its name: eBird's "Phylloscopus collybita" is the Common Chiffchaff
             # also where the region went to the Iberian Chiffchaff.
-            name_of = 'coalesce(s.birdnet_id, CASE WHEN u.birdnet_id IS NULL THEN v.birdnet_id END, n.birdnet_id)'
+            name_of = ('coalesce(CASE WHEN f.name IS NULL THEN s.birdnet_id END, '
+                       'CASE WHEN u.birdnet_id IS NULL THEN v.birdnet_id END, n.birdnet_id)')
             joins = (f"""LEFT JOIN names s ON s.name = {trinomial}
+                LEFT JOIN far_subsp f ON f.name = m.name AND f.region = {region} AND f.birdnet_id = s.birdnet_id
                 LEFT JOIN name_region_top v ON v.name = m.name AND v.region = {region}
                 LEFT JOIN splits_it u ON u.dataset_key = m.dataset_key AND u.birdnet_id = v.birdnet_id
                 LEFT JOIN names n ON n.name = m.name""")

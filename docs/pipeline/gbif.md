@@ -127,6 +127,13 @@ wild species has records under its own name or recordings, so there the plain na
 stays with the wild species. Elsewhere, for example for "Mustela putorius" in New Zealand,
 where only feral ferrets live, the votes stand.
 
+A subspecies label can also be wrong. 21 European datasets file 326 Little Bitterns as
+"Ixobrychus minutus dubius", the subspecies that became the Black-backed Bittern of
+Australia. A record with a subspecies epithet names a split species only within
+3,000 km of a region where that species is recorded under its own name or in
+recordings. Farther away it neither votes nor goes to the split species. A split
+species without such records keeps all its subspecies records.
+
 Stage 3 writes the votes and the decisions next to the targets for review:
 `name_votes.parquet` (`name, region, birdnet_id, kind, votes`, with `kind` one of
 `subspecies`, `split name`, `other subspecies`, `own name`, `evidence`) and `name_regions.parquet`
