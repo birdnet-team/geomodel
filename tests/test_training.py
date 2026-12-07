@@ -1,7 +1,7 @@
 import numpy as np
 import torch
 
-from distill import effort_free, envelope_mask, fill_gaps, quantize_weights, season_limits
+from distill import box_index, effort_free, envelope_mask, fill_gaps, quantize_weights, season_limits, sector_absence
 from model.model import create_model
 from training.data import HELD_OUT, TRAIN, VALIDATION, TrainingData
 from training.ocean import antarctic_cells, ice_cap_cells, ice_mask, marine_species, near_sea, open_ocean, sea_share
@@ -86,6 +86,32 @@ def test_season_limits():
     assert not dark[21, 140, 359] and not dark[21, 141, 0]  # the bin of 50.5 N 179.5 E and its neighbour across 180
     assert dark[21, 120, 359] and dark[21, 142, 357]        # 30.5 N; two bins away
     assert not dark[0, 160, 190] and dark[10, 140, 359]      # resident all year; summer records only in weeks 20-24
+
+
+def test_sector_absence():
+    from types import SimpleNamespace
+    # three boxes in the 60-75 N band: A (10 E) and B (40 E) observed all year, C (100 E) observed in summer only.
+    # Species 0 is a summer visitor (weeks 20-30) in all three; species 1 is resident in A and B.
+    cells = np.array([62.5, 62.5, 62.5], np.float32)
+    lngs = np.array([10.5, 40.5, 100.5], np.float32)
+    rows, cols = [], []
+    for c in (0, 1):
+        for w in range(1, 49):
+            for _ in range(3):
+                rows.append((c, w)); cols.append([1] + ([0] if 20 <= w <= 30 else []))
+    for w in range(20, 31):
+        rows.append((2, w)); cols.append([0])
+    ptr = np.cumsum([0] + [len(c) for c in cols])
+    d = SimpleNamespace(ptr=ptr, col=np.array([c for cc in cols for c in cc], np.int64),
+                        row_cell=np.array([r[0] for r in rows]), row_week=np.array([r[1] for r in rows], np.float32),
+                        row_group=np.zeros(len(rows), np.int64), cell_lat=cells, cell_lng=lngs, n_species=2,
+                        groups=['Aves'], species_group=np.zeros(2, np.int64))
+    a = sector_absence(d, 30, min_rows=10, min_group=5).numpy()
+    A, B, C = box_index(cells, lngs, 30)
+    assert a[0, 1, A] and a[0, 1, B] and not a[0, 24, A]   # summer visitor: absent in winter, present in summer
+    assert not a[1, :, A].any()                            # resident never absent
+    assert a[0, 1, C]                                      # unobserved in winter: takes the band's verdict
+    assert not a[0, 24, C]
 
 
 def test_open_ocean_and_marine_species(tiny_training_file):

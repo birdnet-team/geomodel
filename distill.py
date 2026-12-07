@@ -127,6 +127,10 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument('--season-dark', action='store_true',
                    help='with --season-envelope: limit only where no records of any group lie within one degree '
                         'in the week (+-2 weeks), so the limit never overrides observations')
+    p.add_argument('--season-sectors', type=float, default=0.0,
+                   help='with --season-envelope: also set a species to 0 in weeks it is seasonally absent from a '
+                        'box this many degrees of longitude wide and 15 degrees of latitude high (sector_absence), '
+                        'e.g. summer visitors in winter where observers report none (0 = off)')
     p.add_argument('--pool-km', type=float, default=0.0,
                    help='fit the mean teacher rate over the cell and 6 points this many km around it, each with '
                         'the habitat of the pool cell it falls in; one point drawn per sample (0 = the cell alone)')
@@ -256,6 +260,58 @@ def season_limits(data: TrainingData, margin: float, min_rows: int = 200, q: flo
         north[i:i + 500] = np.where(ok & (hi < g_top[grp]), hi, 90.0)
         south[i:i + 500] = np.where(ok & (lo > g_bot[grp]), lo, -90.0)
     return torch.from_numpy(north), torch.from_numpy(south)
+
+
+def sector_absence(data: TrainingData, width: float, height: float = 15.0, min_rows: int = 200,
+                   min_group: int = 50, ratio: float = 0.05,
+                   skip_cells: np.ndarray | None = None) -> torch.Tensor:
+    """``[species, 48, boxes]`` True where a species is seasonally absent from a box of
+    ``width`` degrees of longitude and ``height`` degrees of latitude.
+
+    A species counts as absent in a week where it has at least ``min_rows`` rows in the box over
+    the year, its group has at least ``min_group`` rows there in the week and two weeks on each
+    side, and the species has at most ``ratio`` times the rows it would have at its annual share
+    of the group's rows. Summer visitors are absent in winter where observers go but do not
+    report them; residents of thinly observed seasons are not. Box index: lat band * columns + column.
+    """
+    n_lng, n_lat = int(np.ceil(360 / width)), int(np.ceil(180 / height))
+    n_box = n_lng * n_lat
+    use = np.ones(len(data.row_cell), bool) if skip_cells is None else ~skip_cells[data.row_cell]
+    box = box_index(data.cell_lat[data.row_cell], data.cell_lng[data.row_cell], width, height)
+    key = (data.row_week.astype(np.int64) - 1) * n_box + box
+    flat = np.repeat(np.where(use, key, -1), np.diff(data.ptr))
+    keep = flat >= 0
+    n_s = data.n_species
+    cnt = np.bincount(data.col[keep].astype(np.int64) * (48 * n_box) + flat[keep],
+                      minlength=n_s * 48 * n_box).reshape(n_s, 48, n_box)
+    del flat, keep
+    grp_rows = np.bincount(data.row_group[use] * (48 * n_box) + key[use],
+                           minlength=len(data.groups) * 48 * n_box).reshape(len(data.groups), 48, n_box)
+    window = lambda h: sum(np.roll(h, d, axis=1) for d in (-2, -1, 0, 1, 2))
+    year, cnt_w = cnt.sum(1), window(cnt)
+    g = grp_rows[data.species_group]                               # [species, 48, boxes]
+    g_w, g_year = window(g), g.sum(1)
+    expected = year[:, None, :] * g_w / np.maximum(g_year, 1)[:, None, :]
+    seen = g_w >= min_group
+    absent = (year >= min_rows)[:, None, :] & seen & (cnt_w <= ratio * expected)
+    # a box without observers in the week takes the verdict of its latitude band: absent if the species
+    # is absent from every observed box of the band where it is regular, has records in the box, and
+    # has no rows there in the window
+    band = lambda x: x.reshape(n_s, 48, n_lat, n_lng)
+    regular = band(((year >= min_rows)[:, None, :] & seen))
+    band_absent = (band(absent).sum(3) == regular.sum(3)) & (regular.sum(3) > 0)   # [species, 48, n_lat]
+    fill = band(~seen & (year >= min_rows // 10)[:, None, :] & (cnt_w == 0)) & band_absent[..., None]
+    return torch.from_numpy(absent | fill.reshape(n_s, 48, n_box))
+
+
+def box_index(lat, lng, width: float, height: float = 15.0):
+    """Box of ``sector_absence`` for each coordinate (numpy arrays or torch tensors)."""
+    n_lng, n_lat = int(np.ceil(360 / width)), int(np.ceil(180 / height))
+    if isinstance(lat, torch.Tensor):
+        return (torch.clamp(((lat + 90) // height).long(), 0, n_lat - 1) * n_lng
+                + torch.clamp(((lng + 180) // width).long(), 0, n_lng - 1))
+    return (np.clip(((lat + 90) // height).astype(np.int64), 0, n_lat - 1) * n_lng
+            + np.clip(((lng + 180) // width).astype(np.int64), 0, n_lng - 1))
 
 
 def effort_free(data: TrainingData, skip_cells: np.ndarray | None = None) -> torch.Tensor:
@@ -448,7 +504,7 @@ def main(argv=None) -> None:
         envelope = envelope_mask(data, args.envelope, skip).to(device)
         print(f'envelope {args.envelope}°: {envelope.float().mean().item() * 100:.1f} % of (species, bin) inside', flush=True)
 
-    north = south = dark = None
+    north = south = dark = absent = None
     if args.season_envelope:
         north, south = season_limits(data, args.season_envelope, skip_cells=skip, min_count=args.season_min_count)
         north, south = north.to(device), south.to(device)
@@ -459,6 +515,11 @@ def main(argv=None) -> None:
             dark = effort_free(data, skip).to(device)
             share = dark[:, lat_bin, lng_bin].float().mean().item()
             print(f'season envelope only without records nearby: {share * 100:.1f} % of (pool cell, week)', flush=True)
+        if args.season_sectors:
+            absent = sector_absence(data, args.season_sectors, skip_cells=skip).to(device)
+            sector = box_index(pool_lat, pool_lng, args.season_sectors)
+            print(f'season boxes {args.season_sectors:g}° x 15°: {absent.float().mean().item() * 100:.2f} % of '
+                  f'(species, week, box) absent, {int(absent.any(2).any(1).sum())} species', flush=True)
 
     species, codes = list(data.species), list(data.codes)
     floor_cols, floor_rates = [], None
@@ -520,6 +581,8 @@ def main(argv=None) -> None:
                 w = week.long() - 1
                 la = pool_lat[i][:, None]
                 inside = (la <= north[:, w].T) & (la >= south[:, w].T)
+                if absent is not None:
+                    inside = inside & ~absent[:, w, sector[i]].T
                 if dark is not None:
                     inside = inside | ~dark[w, lat_bin[i], lng_bin[i]][:, None]
                 target = target * inside
