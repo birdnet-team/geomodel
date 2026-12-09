@@ -1,657 +1,234 @@
+% Draft markers (defined in main.tex):
+%   ...     number from the current candidate model, replaced at release
+%   \todo{...}     text or result still to come
+%   \needcite{...} citation whose source PDF has not been checked yet
+
 \section{Introduction}
 \label{sec:intro}
 
-Accurate knowledge of where species occur, and when, is fundamental to conservation biology, ecological research, and biodiversity monitoring. Species distribution models (SDMs) have become indispensable tools for mapping geographic ranges, assessing conservation status, and projecting responses to environmental change \citep{elith2009species,guisan2013predicting,araujo2019standards}. Traditionally, SDMs relate species occurrences to environmental predictor variables using statistical or machine-learning methods, producing habitat-suitability maps for individual species.
+Passive acoustic monitoring and smartphone applications have made automated species identification from sound available at a global scale. Classifiers such as BirdNET \citep{kahl2021birdnet,lasseck2026birdnetv3} score each short segment of audio against their full set of classes, which has grown from about a thousand bird species to more than ten thousand species of several taxa, and every additional class is a possible confusion. Most of them, however, cannot be present at the place and time of a given recording. A Swainson's Hawk reported from Kansas in January, when the species is in Argentina, is almost certainly a misidentification, and a filter with information on ranges and seasons can discard the detection before it reaches a user or a dataset. Acoustic classifiers are therefore commonly paired with a spatiotemporal filter that states which species are expected at a location in a given week \citep{wood2022machine}, and the quality of that filter directly affects the precision of the combined system.
 
-The past decade has seen transformative growth in biodiversity observation data, driven largely by citizen-science platforms. eBird, the world's largest biodiversity-related citizen-science project, has accumulated billions of bird observations worldwide \citep{sullivan2009ebird,sullivan2014ebird}. Complemented by broader taxonomic databases such as GBIF and iNaturalist, these datasets now cover tens of thousands of species across all major taxonomic groups. Citizen-science data also pose well-documented challenges: spatial sampling bias concentrated near population centers and road networks, temporal heterogeneity in observer effort, and the absence of true absence records \citep{phillips2009sample,isaac2014statistics,bird2014statistical,kelling2019semistructured,botella2020bias,johnston2021analytical}.
-
-Despite methodological advances in SDM theory and practice, three limitations persist. Classical SDMs such as Maxent, random forests, and boosted regression trees typically model one species at a time, which limits scalability to large taxonomic groups \citep{elith2009species}. Multi-species deep-learning SDMs have emerged as a promising alternative \citep{beery2021sdmreview,botella2018deep,deneu2021convolutional}, but most still require environmental covariates (satellite imagery, climate grids, land-cover maps) at inference time, restricting deployment to regions and time periods where such data are available. Most importantly for our purposes, nearly all of these models produce static range maps: one suitability surface per species, with no temporal dimension. Weekly or seasonal variation in occurrence is either ignored or handled by fitting separate models per time slice, which forfeits the ability to learn shared temporal structure across species.
-
-Recent work on Spatial Implicit Neural Representations (SINRs) shows that neural networks can learn species--location associations directly from coordinates, bypassing the need for environmental inputs at inference \citep{cole2023spatial}. Extensions include language-grounded zero-shot range estimation \citep{hamilton2024combining} and automatic thresholding for binary range maps \citep{dorm2024generating}, while graph-based alternatives encode landscape structure explicitly \citep{harrell2025heterogeneous,wu2025gnn}. Advances in pseudo-absence selection \citep{zbinden2024selection} and observation-bias correction \citep{botella2020bias,johnston2021analytical} have improved the reliability of presence-only SDMs more generally. These models remain spatial only.
-
-Most of this work targets scientific accuracy, maximizing discrimination or calibration for ecological research and conservation planning. A different and complementary use case arises in passive acoustic monitoring. Systems such as BirdNET \citep{kahl2021birdnet} classify thousands of hours of audio into species detections, and they need a spatiotemporal prior to suppress false positives from species that are unlikely at the recording location and time of year \citep{thompson2025post}. Querying eBird or iNaturalist directly would mean shipping hundreds of megabytes of occurrence data and building spatial indices on the client. What is needed instead is a compact model, small enough to bundle with a mobile or embedded application, whose occurrence probabilities are good enough to filter acoustic detections even if they are intentionally coarser than a research-grade SDM. Because such a model learns continuous spatial and temporal patterns rather than memorizing discrete observations, it can also interpolate into areas with sparse survey coverage and smooth out geographic biases in the observation record.
-
-We introduce BirdNET Geomodel, a multi-task neural network built for exactly this purpose. It predicts occurrence probability jointly for over 10,000 species, birds and non-avian taxa, and for each of 48 weeks of the year, from latitude, longitude, and week alone. One set of weights therefore yields 48 occurrence surfaces per species, capturing migration, breeding phenology, and seasonal range contraction without fitting a separate model per species or per time slice. Environmental features enter only as auxiliary regression targets during training. A staged ablation of 46 grid-search experiments and 60 Bayesian optimization trials establishes which design choices matter, and identifies constrained label propagation in environmental space as the dominant one. The trained model fits in approximately 7\,MB as FP16, replacing hundreds of megabytes of raw observation data, and exports to ONNX, TFLite, and SavedModel formats. It is already deployed in BirdNET Analyzer, the BirdNET mobile app, Haikubox, and BirdWeather, where it restricts acoustic detections to locally plausible species.
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/teaser_migrant.pdf}
+\caption{Scores of the model for Swainson's Hawk (\textit{Buteo swainsoni}), which breeds in western North America and winters mainly in the Argentine pampas. Left: scores in early January (week 1) and late June (week 24). Right: score through the 48 weeks of the year at the two marked places (Kansas, orange; Buenos Aires province, purple). A detection of an acoustic classifier is retained where and when the score is 0.1 or higher (blue on the maps) and removed otherwise (grey, in two classes divided at 0.02).}
+\label{fig:teaser}
+\end{figure}
 
 
-\section{Related Work}
+Describing where species occur is the subject of species distribution modelling \citep{elith2009species,guisan2013predicting,araujo2019standards}, and deep learning has extended species distribution models (SDMs) to thousands of species at once \citep{beery2021sdmreview,botella2018deep,deneu2021convolutional,cole2023spatial}. An SDM is judged by how accurately it maps a range or an abundance surface, a criterion that a detection filter does not share. Most require environmental layers as input, many describe a single species or a single season, and to our knowledge none provides weekly scores for all classes of an acoustic classifier in a file that fits on a phone. The weekly abundance models of eBird Status and Trends \citep{fink2023ebird} come closest to what a detection filter needs, but they cover a subset of the world's birds and are distributed as raster files of many gigabytes.
+
+A filter for acoustic detections asks whether a species is encountered at a location and time of year often enough for a detection to be plausible, and the only inputs available are the coordinates and the date that every recording carries. The answer is needed for every class of the acoustic classifier, among them mammals, amphibians and insects, and for every region, also where few observers are active, and it has to be computed on a phone or an autonomous recorder. The two possible errors also differ in cost: a wrongly rejected detection is lost, whereas a wrongly accepted one is still subject to the confidence of the acoustic classifier.
+
+In this paper we present the BirdNET geomodel, a spatiotemporal implicit neural representation designed for this task. The model maps latitude, longitude and one of 48 weeks of the year (four per calendar month) to a score for each of 17,612 species; Figure~\ref{fig:teaser} shows the output for one migrant. The released network occupies less than 10\,MB with 8-bit weights, a size at which it can be shipped inside a mobile app next to the acoustic classifier and run on the device without a network connection. Three design choices follow from this task. First, the model is trained on \emph{encounter rates}, the share of observer effort on which a species is reported, computed from open occurrence records. A single record of a vagrant at a heavily visited site then yields a negligible rate, where presence-only training would treat it like a resident. Second, teacher networks receive climate, land cover and elevation in addition to the coordinates, so that regions with few records are predicted from well-observed regions with a similar environment. A student network is then distilled from the teachers using coordinates and week alone, and no environmental data are needed at inference time. Third, the predicted rate is rescaled to a score on which a fixed value of 0.1 marks the same encounter rate for all species of a taxonomic group and at all locations, which gives applications a single interface that is independent of the rate scale.
+
+We evaluate the model on detections from recordings submitted through the BirdNET app (Section~\ref{sec:filter}) and by its agreement with weekly eBird checklist frequencies in 2,325 cells (Section~\ref{sec:res-bench}), examine what the training procedure contributes (Section~\ref{sec:experiments}), and map its output for selected species and seasons (Section~\ref{sec:res-maps}). Code, documentation and model files are publicly available.\footnote{\url{https://github.com/birdnet-team/geomodel}}
+
+
+\section{Related work}
 \label{sec:related}
 
-\subsection{Multi-Species and Deep-Learning SDMs}
-\label{sec:related-sdm}
+Species distribution models relate occurrence records to environmental or spatial predictors \citep{elith2009species,guisan2013predicting,araujo2019standards}. Classical methods fit one species at a time, whereas deep networks predict many species jointly from environmental rasters or remote sensing imagery \citep{botella2018deep,deneu2021convolutional,deneu2022very,teng2023satbird}; \citet{beery2021sdmreview} identify presence-only data and observation bias as the central difficulties. Closest to our work, spatial implicit neural representations (SINR) estimate the ranges of 47,000 species from coordinates alone \citep{cole2023spatial,hamilton2024combining,dorm2024generating}. Our student network shares the coordinate-only input of SINR, but it adds the week of the year, is trained on effort-normalised rates instead of presence, and acquires environmental knowledge through distillation \needcite{Hinton et al. 2015} from teachers that receive environmental covariates.
 
-Species distribution models estimate habitat suitability by relating occurrences to environmental or spatial predictors \citep{elith2009species}, under community standards that govern how they should be built, evaluated, and reported \citep{araujo2019standards}, and conservation practitioners rely on them for habitat identification, reserve planning, and translocation assessment \citep{guisan2013predicting}. Classical methods model one species at a time, and ensemble tools such as eSDM \citep{woodman2019esdm} address scalability only partially by combining outputs post hoc.
+The records that make global models possible are collected by volunteers. They are concentrated near settlements and roads, effort varies through the year, and absences are not reported \citep{phillips2009sample,isaac2014statistics,bird2014statistical}. Bias-matched background points mitigate this for presence-only models \citep{phillips2009sample,botella2020bias}, and for eBird, complete checklists with recorded effort yield interpretable frequencies \citep{sullivan2009ebird,sullivan2014ebird,kelling2019semistructured,johnston2021analytical}. Weekly relative abundance is modelled in most detail by eBird Status and Trends \citep{fink2010adastem,fink2023ebird}. We follow this line in making effort explicit: every training target is a share of observer effort.
 
-Deep learning changed that. \citet{beery2021sdmreview} survey the field for machine-learning practitioners and identify presence-only modeling and observation bias as the central challenges. Early deep-learning SDMs applied CNNs to environmental rasters: \citet{botella2018deep} showed that multi-label CNNs capture complex realized niches better than classical methods, \citet{deneu2021convolutional} confirmed that spatial rasters outperform point-based features, and \citet{deneu2022very} pushed resolution to 1\,m remote-sensing imagery. \citet{botella2018species} closed the loop between automated identification and SDMs by training on app-generated plant observations, a precursor to the BirdNET-to-geomodel pipeline described here. Spatial Implicit Neural Representations \citep{cole2023spatial} then estimated ranges for 47,000 species from coordinates alone, approximating expert range maps from noisy citizen-science data; it has since been extended with language grounding \citep{hamilton2024combining} and outlier-robust thresholding \citep{dorm2024generating}. Graph-based models encode species and locations as graph nodes \citep{harrell2025heterogeneous,wu2025gnn}, but rely on explicit environmental inputs at inference. Our architecture inherits SINR's coordinate-only paradigm and adds weekly temporal conditioning through FiLM layers \citep{perez2018film}, plus an auxiliary environmental regression head that shapes the representation without requiring environmental inputs at inference.
-
-Two methodological results shaped our design. \citet{zbinden2024selection} evaluated pseudo-absence selection for deep-learning SDMs and found that loss-function weighting with spatial block cross-validation improves presence-only models. \citet{kellenberger2026performance} compared 2,299 North American species and found that deep-learning models match but do not surpass Maxent and Random Forest on average, and perform substantially worse for range-restricted and threatened species, partly because information leakage across splits inflates deep-learning metrics. Both inform our location-based splitting strategy and per-species watchlist evaluation.
-
-\subsection{Citizen-Science Data and Observation Bias}
-\label{sec:related-bias}
-
-Training data for global SDMs come predominantly from citizen-science platforms. eBird \citep{sullivan2009ebird} has scaled to billions of observations through semistructured survey protocols and automated quality control \citep{sullivan2014ebird}, and \citet{kelling2019semistructured} show that effort metadata is essential for robust analysis. \citet{phillips2009sample} showed that target-group background points sharing the collection bias of occurrence data mitigate spatial bias as effectively as the modeling method itself, though \citet{botella2020bias} later showed this correction is unbiased only when collection density is approximately uniform, rarely true globally. \citet{isaac2014statistics} found that simple trend-extraction methods produce biased estimates, \citet{bird2014statistical} showed that mixed-effects and hierarchical frameworks can account for many such errors, and \citet{johnston2021analytical} synthesized analytical guidelines for eBird, identifying complete checklists and effort covariates as the largest performance levers. Our model sees only coordinates and week, so it cannot use effort covariates; it addresses observation bias instead through label propagation between H3 cells and metrics that penalize predictions correlated with observer density (Section~\ref{sec:evaluation}).
-
-Standardized benchmarks have organized progress on the multi-species problem. SINR range predictions used as geographic priors improve fine-grained image classification on iNaturalist data \citep{cole2023spatial,vanhorn2021benchmarking} without retraining the visual model, and SatBird pairs satellite imagery with eBird encounter rates, showing that remote-sensing features complement environmental covariates \citep{teng2023satbird}. The GeoLifeCLEF series \citep{botella2025geolifeclef,picek2025lifeclef} moved evaluation to continental-scale species composition, and its 2025 edition \citep{picek2025overview} introduced geographically shifted test sets that expose generalization failure under spatial shift, the failure mode our density-stratified evaluation targets. Downstream, deep-learning SDM features have been used to predict IUCN threat status \citep{estopinan2024extinction}, prioritize conservation action by reinforcement learning \citep{silvestro2022improving}, transfer presence-only models to abundance prediction for rare species \citep{bourel2025abundance}, and classify habitat from species composition \citep{leblanc2024deep}. We extract environmental features through Google Earth Engine, following \citet{crego2022implementation}.
-
-\subsection{eBird Status and Trends, and Acoustic Post-Filtering}
-\label{sec:related-ebirdst}
-
-The eBird Status and Trends products model weekly abundance and occurrence for hundreds of species \citep{fink2024ebird,fink2023ebird,fink2022ebird} using Adaptive Spatio-Temporal Exploratory Models \citep{fink2010adastem}, which partition space and time via multiscale ensembles; the ebirdst R package \citep{strimasmackey2023ebirdst} is the reference implementation. They are among the very few SDM products at weekly temporal resolution, and thus the closest available reference for validating our predictions (Section~\ref{sec:res-ebirdst}). Each species is nonetheless modeled independently, the method requires extensive effort covariates, and coverage is strongest in North America. The need for such monitoring is well documented: \citet{rosenberg2019decline} integrated multiple observation networks to document a net loss of roughly 3 billion North American birds over 48 years.
-
-BirdNET \citep{kahl2021birdnet} identifies bird species from audio using a deep ResNet, and like any acoustic classifier it produces false positives for geographically or temporally implausible species. \citet{thompson2025post} address this with a post-processing framework that calibrates species-specific thresholds via generalized linear mixed models. Our approach is complementary: rather than adjusting thresholds after classification, the geomodel supplies a spatiotemporal prior that narrows the candidate list before or during classification.
+In classification, range estimates used as geographic priors improve image classifiers \citep{vanhorn2021benchmarking,cole2023spatial}, and the BirdNET app restricts acoustic predictions to species expected at the location and week of a recording \citep{wood2022machine}; to our knowledge, that filter has not been described or evaluated separately. Post-processing of acoustic detections has otherwise focused on calibrating confidence thresholds per species \citep{thompson2025post}; a spatiotemporal filter acts before such calibration, because it determines which species are considered at all.
 
 
 \section{Methods}
 \label{sec:methods}
 
-Our approach rests on two premises. First, latitude, longitude, and week encode enough about climate, habitat, and photoperiod to predict which species are plausible at a location without supplying those covariates explicitly; week is a first-class input rather than a separate model per season. Second, the model must run on mobile phones and embedded acoustic sensors. Environmental features therefore enter only as auxiliary training targets; at inference the model sees nothing but a coordinate and a week.
+The model is built in three stages (Figure~\ref{fig:overview}): open occurrence records are converted to encounter rates, teacher networks learn these rates with the help of environmental covariates, and a student network that receives coordinates and week only is trained to reproduce the teachers' predictions and is exported with a score as output.
 
-\subsection{Input Encoding}
-\label{sec:encoding}
-
-The model receives raw latitude $\phi \in [-90, 90]$, longitude $\lambda \in [-180, 180]$, and week $w \in \{1, \ldots, 48\}$ as its sole inputs: no environmental covariates, imagery, or species traits. All three are converted to radians and passed through a multi-harmonic circular encoding \citep{tancik2020fourier}:
-
-\begin{equation*}
-\text{CE}(\theta; H) = \bigl[\sin(\theta),\; \cos(\theta),\; \sin(2\theta),\; \cos(2\theta),\; \ldots,\; \sin(H\theta),\; \cos(H\theta)\bigr]
-\end{equation*}
-
-producing $2H$ features per scalar. The conversions are:
-
-\begin{equation*}
-\theta_\phi = \phi \cdot \frac{\pi}{180}, \quad
-\theta_\lambda = \lambda \cdot \frac{\pi}{180}, \quad
-\theta_w = \frac{2\pi (w - 1)}{48}
-\end{equation*}
-
-The week encoding is $2\pi$-periodic, so week 48 wraps smoothly to week 1. We use 48 weeks rather than 52 so that each month holds exactly four, split at days 7, 14, and 21: weeks then stay aligned to months in every year and follow from a date by integer arithmetic. Only the fourth varies, absorbing the month's remainder at 7 to 10 days. We use $H_\text{coord} = 8$ harmonics for latitude and longitude ($2 \times 2 \times 8 = 32$ spatial features) and $H_\text{week} = 8$ for week (16 temporal features). Higher harmonics capture finer spatial and seasonal detail; both came from hyperparameter search (Section~\ref{sec:search}).
-
-\subsection{Model Architecture}
-\label{sec:architecture}
-
-The model is a multi-task network with a shared encoder and two task heads (Figure~\ref{fig:architecture}). A pervasive design constraint is half-precision (FP16) compatibility: it must train stably under automatic mixed precision and export to FP16 for mobile and embedded deployment (Section~\ref{sec:export}), which motivates the bounded FiLM conditioning and conservative LayerNorm epsilon below.
-
-Model capacity is governed by a continuous scale factor. At the reference scale the network has embedding dimension $d = 512$, four encoder blocks, a species-head bottleneck of $b = 128$, and two species-head residual blocks: 7.1 million parameters for 12K species. Halving the scale gives roughly 1.5M parameters; doubling it gives 47M. Dimensions scale linearly, block counts to the nearest integer.
-
-An optional third head routes predicted environmental features through a secondary species classifier, gating its logits against the direct head. It yields no benefit at any scale and is absent from the production model; Appendix~\ref{sec:E-refuted-design-choices} defines it and reports its results.
-
-
-\begin{figure}[htbp]
+\begin{figure}[htb]
 \centering
 \begin{tikzpicture}[
-  font=\small,
-  box/.style={draw, rounded corners=2pt, align=center, inner sep=4pt,
-              minimum height=8mm, minimum width=26mm, fill=gray!5},
-  inp/.style={box, minimum width=18mm, fill=blue!8},
-  head/.style={box, minimum width=34mm, fill=orange!12},
-  outbox/.style={box, minimum width=34mm, fill=green!10},
-  grp/.style={draw, rounded corners=3pt, inner sep=6pt, dashed, gray},
-  ->, >=latex, thick,
-]
-% --- inputs (row y = 0) ---
-\node[inp] (lat)  at (-5.1, 0) {lat ($\phi$)};
-\node[inp] (lon)  at (-1.3, 0) {lon ($\lambda$)};
-\node[inp] (week) at ( 2.6, 0) {week ($w$)};
-
-% --- coordinate encoding ---
-\node[box] (celat)  at (-5.1, -1.5) {CE($\phi$, $H{=}8$)};
-\node[box] (celon)  at (-1.3, -1.5) {CE($\lambda$, $H{=}8$)};
-\node[box] (ceweek) at ( 2.6, -1.5) {CE($w$, $H{=}8$)};
-
-\node[box] (concat) at (-3.2, -3.0) {Concat $\rightarrow$ 32-d};
-\node[box] (proj)   at (-3.2, -4.4) {Linear $\rightarrow$ $d$};
-
-% --- shared encoder ---
-\node[box, minimum width=40mm] (rb)   at (-3.2, -6.2) {Pre-norm residual block};
-\node[box, minimum width=40mm] (film) at (-3.2, -7.6) {FiLM: $\gamma \cdot x + \beta$};
-\node[grp, fit=(rb)(film),
-      label={[font=\footnotesize\itshape, inner sep=4pt]above:Shared encoder ($N$ residual blocks)}] (enc) {};
-
-\node[box] (ln) at (-3.2, -9.3) {LayerNorm};
-
-% --- task heads ---
-\node[head]   (sphead)  at (-5.3, -10.9) {Species head\\(residual + bottleneck)};
-\node[head]   (envhead) at ( 1.1, -10.9) {Env.\ head\\(residual + linear)};
-\node[outbox] (logits)  at (-5.3, -12.5) {Species logits ($n_\text{species}$)};
-\node[outbox] (envpred) at ( 1.1, -12.5) {Env.\ predictions ($n_\text{env}$)};
-
-\draw (lat)  -- (celat);
-\draw (lon)  -- (celon);
-\draw (week) -- (ceweek);
-\draw (celat) |- ($(concat.north)+(0,0.35)$) -- (concat.north);
-\draw (celon) |- ($(concat.north)+(0,0.35)$);
-\draw (concat) -- (proj);
-\draw (proj) -- (rb);
-\draw (rb) -- (film);
-\draw (film) -- (ln);
-\draw (ln.south) -- ++(0,-0.4) -| (sphead.north);
-\draw (ln.south) -- ++(0,-0.4) -| (envhead.north);
-\draw (sphead) -- (logits);
-\draw (envhead) -- (envpred);
-
-% week conditioning enters every encoder block
-\draw[rounded corners] (ceweek.south) -- (2.6, -6.9)
-      node[midway, right, font=\footnotesize, align=left] {$\gamma, \beta$\\per block}
-      -- (enc.east);
+    font=\footnotesize, node distance=5mm and 7mm,
+    box/.style={draw, rounded corners=2pt, align=center, inner sep=4pt, minimum height=9mm, fill=#1},
+    box/.default={gray!8},
+    arr/.style={-{Stealth[length=2mm]}, semithick}]
+  \node[box] (rec) {open occurrence\\records};
+  \node[box, right=of rec] (rate) {encounter rates\\(share of effort)};
+  \node[box=teal!15, right=of rate] (teach) {teachers\\(location, week,\\environment)};
+  \node[box=teal!30, right=of teach] (stud) {student\\(location, week)};
+  \node[box, right=of stud] (score) {score\\0--1};
+  \node[box=orange!20, right=of score] (filt) {filter for\\detections};
+  \node[box, below=of teach] (env) {climate, land cover,\\elevation};
+  \node[box, below=of filt] (audio) {acoustic\\classifier};
+  \draw[arr] (rec) -- (rate); \draw[arr] (rate) -- (teach); \draw[arr] (teach) -- node[above, font=\scriptsize]{distil} (stud);
+  \draw[arr] (stud) -- (score); \draw[arr] (score) -- (filt); \draw[arr] (env) -- (teach); \draw[arr] (audio) -- (filt);
 \end{tikzpicture}
-\caption{Model architecture. Latitude, longitude, and week are encoded independently with
-multi-harmonic coordinate encoding (CE). The spatial encodings are concatenated and projected
-into the shared encoder, while the week encoding conditions every residual block through FiLM.
-Two heads predict species logits and environmental features; only the species head is used at
-inference.}
-\label{fig:architecture}
+\caption{Overview of the approach, from occurrence records to a filter for the detections of an acoustic classifier.}
+\label{fig:overview}
 \end{figure}
 
-\subsubsection{Shared Encoder}
-\label{sec:encoder}
-
-The concatenated latitude and longitude encodings ($4 H_\text{coord}$ features) are linearly projected to $d$ dimensions and processed through $N$ pre-norm residual blocks:
-
-\begin{equation*}
-\mathbf{x} \leftarrow \mathbf{x} + f\bigl(\text{LN}(\mathbf{x})\bigr)
-\end{equation*}
-
-where $f$ is a two-layer feed-forward network with LayerNorm, GELU activations, and dropout. The LayerNorm epsilon is set conservatively for stability under FP16 mixed precision.
-
-\textbf{FiLM conditioning.} At each residual block, the week encoding is mapped through a two-layer MLP to produce per-block scale $\gamma$ and shift $\beta$ vectors \citep{perez2018film}:
-
-\begin{equation*}
-\gamma = 1 + \tanh(\gamma_\text{raw}), \qquad
-\mathbf{x}_\text{out} = \gamma \odot f(\mathbf{x}) + \beta
-\end{equation*}
-
-Bounding $\gamma \in (0, 2)$ via $\tanh$ is what makes the architecture FP16-safe: without it, compounding multiplicative scaling through $N$ successive blocks would risk overflow, since FP16 saturates at 65,504. Bounded, the largest configuration tested ($N = 8$) has a worst-case compound amplification of $2^8 = 256$. The FiLM output layers are zero-initialized, so conditioning starts at identity ($\gamma = 1$, $\beta = 0$) and is learned gradually.
-
-\subsubsection{Species Prediction Head}
-\label{sec:species-head}
-
-The species head maps the encoder output to $S$ species logits via residual blocks followed by a low-rank bottleneck:
-
-\begin{equation*}
-\text{Linear}(d \to d_h) \;\to\; \text{ResBlocks} \;\to\; \text{LN} \;\to\; \text{Linear}(d_h \to b) \;\to\; \text{GELU} \;\to\; \text{Linear}(b \to S)
-\end{equation*}
-
-The bottleneck dimension $b \ll S$ reduces the final projection from $d_h \times S$ to $(d_h \times b) + (b \times S)$ parameters, which matters once $S$ exceeds 10,000. The compact bottleneck can also be read as a latent species embedding whose dimensions correspond to ecological niche axes.
-
-\subsubsection{Environmental Prediction Head}
-\label{sec:env-head}
-
-The environmental head regresses environmental features (elevation, precipitation, temperature, land-cover fractions, and other bioclimatic variables) from the shared encoder embedding. It is a single residual block followed by a linear projection, serves as an auxiliary training objective only, and is absent at inference. Its purpose is to push the encoder toward representations that capture the physical environment at each location.
-
-\subsection{Data Pipeline}
+\subsection{Training data}
 \label{sec:data}
 
-Training data combines two independent streams: species occurrence records from GBIF and environmental features from Google Earth Engine. The occurrence data is presence-only, recording where a species was seen but not where it was absent, and is heavily biased toward well-surveyed regions. The pipeline therefore aggregates raw observations into a spatially regular grid, fills gaps in under-sampled areas through label propagation, and normalizes species frequencies across regions with vastly different observer effort. Figure~\ref{fig:pipeline} in Appendix~\ref{sec:G-data-pipeline-diagram} summarizes the sequence.
+All training data are open occurrence records from GBIF \needcite{GBIF download DOI}, which aggregates eBird, iNaturalist, national recording schemes and many smaller datasets. We retain records with coordinates, a complete date and an identification at species level, and assign each to a hexagonal cell of the H3 grid \citep{uberh3} at resolution 5 (about 250\,km$^2$, or 17\,km across) and to one of 48 weeks. The year is divided into four weeks per calendar month (days 1--7, 8--14, 15--21 and 22 to the end of the month), the division in which eBird reports checklist frequencies; every month has the same number of weeks, and a date falls into the same week in every year. The species list follows the taxonomy used by the acoustic classifier and comprises 10,964 birds, 2,718 insects, 2,148 amphibians, 1,360 mammals and 422 reptiles, fishes and other animals. Source datasets differ in how they treat recent taxonomic splits; a name that covers two species of the list is resolved per region from records that distinguish them, such as records identified to subspecies and the locations of labelled sound recordings.
 
-\subsubsection{Spatial Discretization and Sources}
-\label{sec:sources}
+Raw record counts mostly reflect where observers are active, so we express occurrence relative to effort, with the \emph{observer-day} as the unit of evidence: one observer, identified by the recorder name of the source dataset, on one date in one cell, however many records that observer submits. For a species $s$ in cell $c$ and week $t$, a combination of cell and week that we call a cell-week, let $k_{s,c,t}$ be the number of observer-days on which the species was reported and $n_{c,t}$ the number of observer-days of effort for the group of $s$ (birds or other taxa). The training target is the encounter rate
+\begin{equation}
+  r_{s,c,t} = \frac{k_{s,c,t}}{n_{c,t}} .
+  \label{eq:rate}
+\end{equation}
+Observer-days are down-weighted with age at a half-life of ten years, and $k$ and $n$ are the weighted sums.
 
-The globe is partitioned into hexagonal cells at H3 resolution 4 \citep{uberh3}, yielding approximately 288,000 cells with about 26\,km average edge length. Species occurrence data is ingested from a GBIF Darwin Core Archive bulk download, which aggregates records from multiple contributing networks, primarily eBird \citep{sullivan2009ebird}, iNaturalist, and observation.org. Because GBIF provides single occurrence records rather than structured checklists, the data is presence-only: each record attests that a species was observed at a coordinate and date, but says nothing about which other species were or were not detected. Records are filtered to species present in the project taxonomy, restricted to binomial names with valid coordinates and dates, and mapped to H3 cells.
+The definition of effort determines what a rate of zero means, and it differs between birds and other taxa. For birds, effort comprises all observer-days with at least one bird record. Most bird records come from complete checklists, so the rate approximates the share of checklists that report the species. Because incidental observations favour notable species over common ones, bird rates are computed from eBird alone where a cell-week holds at least five eBird observer-days, otherwise from eBird and other list-like datasets (those in which an observer-day typically lists many bird species) where these reach five, and otherwise from all datasets (Algorithm~\ref{alg:rates}). For all other taxa, effort comprises every observer-day in the cell-week outside eBird, irrespective of the taxa recorded. The rate is then the share of all naturalist activity that included the species, which yields informative zeros where many naturalists were active without reporting it.
 
-Within each cell, observations are aggregated into 48 weekly species lists by taking the set union of all species recorded during that week. The pipeline retains only the day and month of each record, so observations from every year in the archive are pooled into a single annual cycle and the model represents a multi-year climatology rather than the state of any particular year. The archive spans several decades, but its records are distributed very unevenly over that period: the bulk of them date from roughly the past fifteen years, following the wide adoption of eBird and iNaturalist, and the annual volume continues to grow. Because labels are set unions, a species recorded once contributes exactly as much as one recorded ten thousand times, so the growth of the observation record over time cannot inflate any label. Section~\ref{sec:limitations} discusses the narrower channels through which it still acts.
+Each cell is further described by environmental covariates obtained through Google Earth Engine \citep{crego2022implementation}: elevation, 19 bioclimatic variables, monthly temperature and precipitation, surface-water occurrence, canopy height and land-cover fractions \needcite{WorldClim, GMTED2010, JRC surface water, MODIS land cover}, each averaged over the cell. The training set contains about ten million combinations of cell-week and group with two hundred million non-zero rates.
 
-Environmental features (elevation, precipitation, temperature, land-cover fractions, and other bioclimatic variables) are sampled independently from Google Earth Engine \citep{crego2022implementation} at each H3 cell centroid and joined to the occurrence data. For training, each cell is flattened into 48 weekly samples whose spatial input is the cell center coordinate. Coordinate jitter, Gaussian noise scaled to the cell radius, provides spatial augmentation that discourages overfitting to exact cell centers.
+\subsection{Network architecture}
+\label{sec:model-net}
 
-The resulting dataset spans 287,525 H3 cells containing approximately 70.9 million species-level observations. Observation density per cell spans four orders of magnitude and is strongly biased toward North America (29.1M observations in 42.3K cells, about 688 obs/cell) and Europe (11.8M in 11.3K cells, about 1,046 obs/cell), which hold 40.9\,M of the 70.9\,M observations between them. The remainder is spread over South America (10.6M in 19.3K cells, about 552 obs/cell), Asia (10.1M in 59.0K cells, about 170 obs/cell), Africa (4.9M in 32.0K cells, about 152 obs/cell), and Oceania (4.2M in 16.7K cells, about 254 obs/cell), and large parts of Africa, central Asia, and Amazonia carry a handful of records per cell.
+Teacher and student are implicit neural representations \citep{cole2023spatial}, functions that can be evaluated at any location and week, and share one architecture. The three inputs are encoded as sines and cosines at multiple frequencies \citep{tancik2020fourier}, 16 for each coordinate and 8 for the week. The encoded coordinates pass through four residual blocks of width 576, and after each block the week encoding modulates the features by a channel-wise scale and shift (FiLM; \citealp{perez2018film}), so that the same spatial features can be amplified or suppressed over the year. The species head consists of two further residual blocks and a low-rank output layer (a projection to 272 dimensions and one weight vector per species). This layer holds most of the 9.3 million parameters, and its rank sets the model size. A sigmoid applied to each output gives the predicted encounter rate $\hat r_{s,c,t}$. The teacher additionally embeds the environmental covariates of the cell with a small multilayer perceptron and adds the result to the features before the species head.
 
-\subsubsection{Feature Encoding}
-\label{sec:features}
+\subsection{Training}
+\label{sec:model-train}
 
-Environmental features are encoded type-appropriately: categorical variables such as land-cover class are one-hot encoded, fractional variables such as water cover are passed through directly, and continuous variables such as elevation and precipitation are z-score standardized. Missing values are masked so that the loss function ignores cells where a given feature is unavailable (Section~\ref{sec:loss}). Ocean-dominated cells can be downsampled to reduce their influence on training.
+The teacher is fitted to the observed rates with a weighted binary cross-entropy,
+\begin{equation}
+  \mathcal{L} = -\sum_{c,t} w_{c,t} \sum_{s} \Bigl[ r_{s,c,t}\,\log \hat r_{s,c,t} + (1-r_{s,c,t})\,\log\bigl(1-\hat r_{s,c,t}\bigr) \Bigr],
+  \qquad w_{c,t} = \frac{n_{c,t}}{n_{c,t}+n_0},
+  \label{eq:loss}
+\end{equation}
+the negative log-likelihood of a binomial model per observer-day, with a weight in place of the number of observer-days. Weighting by $n$ itself would let a small number of heavily visited cells dominate the fit; the weight $w$ saturates with effort and, with $n_0 = 40$, reaches one half at 40 observer-days. Birds and other taxa enter as separate terms, each with its own effort. We train three teachers that differ only in their random initialisation and use the mean of their predictions as the target for the student, because predictions in regions without records vary between training runs.
 
-Species are identified by eBird codes for birds and iNaturalist taxon IDs for other taxa. With vocabularies exceeding 10,000 species, labels are stored in a sparse format and expanded to full multi-label vectors during batching to keep memory usage tractable. Species observed fewer than a minimum number of times are excluded from the vocabulary.
+Because a teacher extrapolates by environmental similarity, its predictions fail in systematic ways where no records exist: a European forest bird appears in the forests of Japan, a summer visitor persists through an undocumented Arctic winter, and land birds extend far offshore. The teachers' mean prediction is therefore constrained by four rules before it serves as a target (Algorithm~\ref{alg:targets}). Three rules set the target to zero outside the documented range or season of a species, or at sea and on inland ice. The seasonal rule has two forms, and both apply only in cells without a record of any species nearby in the week and the two weeks on each side. The first is a latitude limit per week, placed 3\textdegree{} beyond the records of the species in these five weeks. The second, regional form sets the target to zero in boxes of 30\textdegree{} longitude by 15\textdegree{} latitude from which the species is seasonally absent: in the five weeks it is recorded in at most 5\,\% of the cell-weeks that its annual share of the cell-weeks with records of its group would predict (Appendix~\ref{app:constraints}). The fourth rule averages over the surroundings of a location, so that a species of a lake or a coast is not lost when a query falls on the adjacent farmland. The targets of humans and domestic animals, which observation records represent poorly, are raised to a minimum that increases with the human population density and built-up share of the cell.
 
-\subsubsection{Label Propagation}
-\label{sec:propagation}
+At each training step the student receives a batch of cells with random weeks and is fitted to the constrained targets with the loss of Equation~\ref{eq:loss} and unit weights. Cells are sampled from all land cells, all cells with records, and coarser cells over the open ocean and the ice caps; half of each batch is drawn in proportion to the square root of observer effort and the remainder uniformly. Teachers and student are optimised with AdamW \citep{loshchilov2019decoupled} and a one-cycle learning-rate schedule \needcite{Smith and Topin 2019} with a peak of $10^{-3}$. A teacher is trained for 12 epochs at a batch size of 1,024 and the student for 150,000 steps at 2,048, which takes \todo{N} hours on a single GPU. The numerical settings of data preparation and training (cell size, half-life, $n_0$, the distances of the constraints and the sampling shares) were set empirically, by comparing trained models on the benchmark of Section~\ref{sec:evaluation} and by inspecting the species returned for individual locations.
 
-Many H3 cells, particularly outside North America and Europe, contain too few observations to provide useful training signal, yet the species present in those regions are not absent, only unrecorded. Label propagation fills these gaps by assigning pseudo-labels from environmentally similar, well-observed cells. For each under-sampled cell the $k$ nearest neighbors in standardized environmental feature space are retrieved, subject to several ecological constraints. Neighbors must share the same week, which prevents seasonal leakage; lie within a geographic radius cap, which prevents ecologically implausible long-range transfer; and fall below an environmental-distance threshold in standardized feature space, which rejects geographically close but ecologically dissimilar neighbors. In addition, each species may propagate only within a distance proportional to its observed range diameter from the nearest original observation, subject to a hard kilometer ceiling, which prevents cosmopolitan species from filling in distant cells. Algorithm~\ref{alg:propagation} gives the procedure.
+\subsection{Scores and deployment}
+\label{sec:scores}
 
-A cell counts as under-sampled when its recorded species list is shorter than a threshold: the sparsity criterion is a species count, not a raw record count. The six parameters governing propagation are jointly optimized via Bayesian search (Section~\ref{sec:search}).
+Encounter rates span several orders of magnitude. The released model rescales the rate $\hat r$ to a score $q \in (0,1)$ through
+\begin{equation}
+  \operatorname{logit}(q) = \operatorname{logit}(0.1) + 2.5\,\bigl(\log_{10} \hat r - \log_{10} r_0\bigr),
+  \label{eq:score}
+\end{equation}
+with $r_0 = 0.003$ for birds and $r_0 = 0.001$ for other taxa, whose rates have a different denominator. The mapping is monotone, so thresholding the score at 0.1 is equivalent to thresholding the rate at $r_0$: a bird with an encounter rate of 0.3\,\% receives a score of 0.1, one with 3\,\% a score of 0.58, and one with 30\,\% a score of 0.94. For birds, $r_0$ lies a factor of three below the 1\,\% at which we call a species regular (Section~\ref{sec:evaluation}); the lower value for other taxa allows for taxa that are rarely photographed and mostly noticed by sound. The score is not a probability of presence: it orders species by how often observers encounter them, so conspicuous species rank above secretive ones of equal abundance.
 
-
-\begin{algorithm}[htbp]
-\centering
-\begin{minipage}{\linewidth}\small\begin{verbatim}
-Input: samples S = {(lat, lon, week, species_list, env_features)}
-Parameters: k, max_radius, min_obs, max_spread, env_dist_max, range_cap
-
-1  Partition samples into OBSERVED (|species_list| >= min_obs) and SPARSE
-2  Standardize environmental features across all samples (zero mean, unit variance)
-3  For each species s in OBSERVED samples:
-4      Compute bounding-box diagonal d_s from all observations of s
-5      Set max_propagation_dist_s ← min(max_spread x d_s / 2, range_cap)
-6      Build a spatial index over all original observation locations of s
-7  For each week w:
-8      Build a KD-tree over env features of OBSERVED samples in week w
-9      For each SPARSE sample q in week w:
-10         Query k nearest OBSERVED neighbors in env space
-11         For each neighbor n:
-12             If geographic_distance(q, n) > max_radius: discard n
-13             If env_distance(q, n) > env_dist_max: discard n
-14         Collect candidate species from all remaining neighbors
-15         For each candidate species s:
-16             d ← distance from q to nearest original observation of s
-17             If d > max_propagation_dist_s: discard s
-18         Add surviving species to q's species list
-\end{verbatim}\end{minipage}
-\caption{Label propagation. Species lists are copied from well-observed cells to environmentally similar sparse cells, subject to five constraints: same week, geographic radius cap, environmental-distance gate, per-species range cap, and a kilometre ceiling on transfer distance.}
-\label{alg:propagation}
-\end{algorithm}
-
-Figure~\ref{fig:propagation} shows the effect of propagation on global species richness and on two species with contrasting range structure, under the configuration selected in Section~\ref{sec:res-ablation}.
-
-\begin{figure}[htbp]
-\centering
-\begin{subfigure}[t]{0.49\linewidth}
-  \includegraphics[width=\linewidth]{figures/label_propagation_richness_before.pdf}
-  \caption{Species richness before propagation.}
-\end{subfigure}
-\hfill
-\begin{subfigure}[t]{0.49\linewidth}
-  \includegraphics[width=\linewidth]{figures/label_propagation_richness_after.pdf}
-  \caption{Species richness after propagation.}
-\end{subfigure}
-
-\vspace{6pt}
-
-\begin{subfigure}[t]{0.49\linewidth}
-  \includegraphics[width=\linewidth]{figures/label_propagation_comswi.pdf}
-  \caption{Common Swift.}
-\end{subfigure}
-\hfill
-\begin{subfigure}[t]{0.49\linewidth}
-  \includegraphics[width=\linewidth]{figures/label_propagation_42149.pdf}
-  \caption{Common Hippopotamus.}
-\end{subfigure}
-\caption{Label propagation under the optimized configuration ($k = 20$, radius 976\,km, sparsity
-threshold 12, spread 0.93, environmental gate 4.99, range cap 1471\,km). Top row: species
-richness per training sample before (a) and after (b) propagation. Before, the model sees rich
-assemblages only where observers are dense; after, Africa, central Asia, and Amazonia carry
-plausible species lists as well. Panel (b) is deliberately more generous than the observations
-warrant, since pseudo-labels are copies and richness in under-sampled regions is smoothed rather
-than measured. Bottom row: two species with contrasting range structure, original observations in
-green and propagated pseudo-labels in purple. Common Swift (c) is a wide-ranging Palearctic
-migrant whose pseudo-labels extend smoothly across under-observed Africa and central Asia.
-Common Hippopotamus (d) is a range-restricted non-avian species where the per-species range cap
-keeps propagation inside sub-Saharan Africa instead of spilling into environmentally similar
-cells on other continents.}
-\label{fig:propagation}
-\end{figure}
-
-\subsubsection{Frequency-Based Label Weights}
-\label{sec:freq-weights}
-
-Citizen-science observation density varies by orders of magnitude across regions. Naive global weighting would upweight common species in data-rich areas while suppressing species-rich tropical communities. We therefore compute region-normalized frequency weights: samples are partitioned into coarse geographic bins, species frequency percentiles are computed within each bin, and the maximum percentile across bins determines the final weight. A species common in Colombia is then penalized like one common in the US, decoupling label weighting from raw observation volume. Weights are derived from pre-propagation species lists to avoid contamination by pseudo-labels.
-
-\subsection{Loss Functions}
-\label{sec:loss}
-
-The label matrix is extremely sparse: a typical location hosts tens to low hundreds of species out of a vocabulary exceeding 10,000, so more than 99\% of labels are zero. The zeros are also unreliable: a species scored as absent may simply be unrecorded, especially in under-surveyed regions. A loss here must handle severe class imbalance and noisy negatives at once. We implement four loss functions spanning progressively stronger assumptions and compare them empirically in Section~\ref{sec:res-ablation}.
-
-The total training objective is a weighted sum of species and environmental terms (plus a habitat term when the optional head of Appendix~\ref{sec:E-refuted-design-choices} is active):
-
-\begin{equation*}
-\mathcal{L}_\text{total} = w_s \cdot \mathcal{L}_\text{species} + w_e \cdot \mathcal{L}_\text{env} + w_h \cdot \mathcal{L}_\text{habitat}
-\end{equation*}
-
-\textbf{Binary cross-entropy (BCE)} is the standard multi-label baseline. It treats every zero as a true absence and every one as a true presence, applying equal gradient pressure to all species regardless of how confident the prediction already is. Its uniform gradient avoids the calibration distortions that more aggressive reweighting schemes introduce, and label propagation has already filled in many of the false zeros before the loss sees them.
-
-\textbf{Focal loss} \citep{lin2017focal} modulates the per-example gradient by a factor $(1 - p_t)^\gamma$, where $p_t$ is the predicted probability for the correct class, so that well-classified examples contribute almost no gradient and learning concentrates on hard cases. An additional per-class weight $\alpha$ balances positive and negative contributions. Focal loss was designed for dense object detection, where the ratio of background to foreground is similarly extreme; here it serves the analogous purpose of preventing the overwhelming majority of zero labels from drowning out the signal from present species.
-
-\textbf{Asymmetric loss} (ASL; \citealp{ridnik2021asymmetric}) extends the focal idea by applying separate focusing parameters to positive ($\gamma_+$) and negative ($\gamma_-$) terms, on the reasoning that the two error types have different costs: a false negative is unrecoverable when the model is used as a filter, whereas a false positive is not. ASL also introduces a probability margin $m$ that shifts the negative probability down before the loss is computed:
-
-\begin{equation*}
-\mathcal{L}_\text{ASL} = -\bigl[y \cdot (1-p)^{\gamma_+} \log p + (1-y) \cdot p_m^{\gamma_-} \log(1-p_m)\bigr], \quad p_m = \max(p - m,\; 0)
-\end{equation*}
-
-When $p < m$ the negative term vanishes entirely, so the model pays no penalty for predicting a low probability for an absent species once it is already below the margin.
-
-\textbf{Assume-Negative (AN) loss} \citep{cole2023spatial} is the only one of the four that explicitly acknowledges presence-only data. It implements the LAN-full (Location-Aware Assume Negative) strategy from SINR: at each observed location, every species not recorded in the checklist is assumed absent. Some of those species are genuinely present but went undetected, so positive observations are up-weighted by a factor $\lambda$ (default 4) to compensate. For computational efficiency with a vocabulary of roughly 12K species, only a random subset of negative species is evaluated per sample, and the sampled loss is rescaled to provide an unbiased approximation of the full-vocabulary expectation. Optional label smoothing softens the binary targets slightly.
-
-\textbf{Environmental loss.} The environmental head is trained with masked mean squared error, computed only over cells where the Earth Engine target is available. The environmental weight $w_e$ controls how strongly the regression objective shapes the shared encoder representation: set too high, it biases the encoder toward environmental reconstruction at the expense of species discrimination; set to zero, it removes the auxiliary signal entirely and leaves the encoder to discover environmental structure from species co-occurrence alone.
-
-\subsection{Training Procedure}
-\label{sec:training}
-
-The model is trained with AdamW \citep{loshchilov2019decoupled} using decoupled weight decay. The learning rate follows a cosine annealing schedule with a three-epoch linear warmup, and gradient norms are clipped to prevent training instabilities. Training uses automatic mixed precision on CUDA GPUs: forward passes run in FP16 for roughly double the throughput, while loss computation and parameter updates remain in full precision.
-
-\textbf{Location-based splitting.} To prevent spatial data leakage, a concern raised by \citet{kellenberger2026performance}, the train/validation split operates at the level of H3 cells rather than individual samples. All 48 weekly samples from a given cell go entirely into either the training or the validation set, so the model is always evaluated on locations it has never seen. Entire well-surveyed geographic regions can additionally be withheld from training for holdout evaluation; we define five such regions (US Northwest, BeNeLux, Great Britain, California, and Japan), chosen for high eBird observer density and therefore reliable ground-truth labels.
-
-\textbf{Early stopping.} Training halts when the composite GeoScore metric (Section~\ref{sec:geoscore}) does not improve for a configurable number of epochs. The best-scoring checkpoint is retained.
-
-\subsection{Hyperparameter Search}
-\label{sec:search}
-
-An automated Bayesian search \citep{akiba2019optuna} optimizes GeoScore over up to 23 parameters spanning loss function selection and tuning, model capacity (scale factor, harmonic counts), task weighting, data augmentation, frequency weighting, and label propagation; Appendix~\ref{sec:D-hyperparameter-search-space} lists the full space. The search uses TPE sampling with median pruning for early termination of unpromising trials. Selective tuning, in which some parameters are fixed while others are searched over, allows efficient exploration of individual design dimensions and is what the staged ablation of Section~\ref{sec:res-ablation} exploits.
-
-\subsection{Export and Deployment}
-\label{sec:export}
-
-Trained models are exported to ONNX, TensorFlow Lite (FP32, FP16, and INT8 dynamic-range quantization), and TensorFlow SavedModel. The critical format is FP16, which compresses the production model (roughly 12K species, scale 0.75) to approximately 7\,MB, within the 10\,MB budget for mobile apps and embedded acoustic sensors; INT8 dynamic-range quantization reduces this further to about 4\,MB. Inputs and outputs retain full precision even in the FP16 model, preserving coordinate and probability accuracy. After each conversion, an automated validation compares outputs against the PyTorch reference across diverse locations and weeks and confirms negligible differences. The bounded FiLM gamma and conservative LayerNorm epsilon of Section~\ref{sec:architecture} are what make that agreement possible.
-
-\subsection{Evaluation Protocol}
-\label{sec:evaluation}
-
-A model of this kind must rank species correctly at well-surveyed locations, generalize to poorly observed regions, and stay calibrated: a model that assigns high probability to every species achieves perfect recall and is useless as a filter. We therefore evaluate along three axes, combined into a single composite metric that serves as the optimization target during training and hyperparameter search.
-
-\subsubsection{Component Metrics}
-\label{sec:metrics}
-
-\textbf{Ranking.} Mean average precision (mAP) is computed per sample: for each validation location $\times$ week, all $S$ species are ranked by predicted probability and the average precision of the true positive set is averaged across samples. Top-$k$ recall at $k = 10$ and $k = 30$ measures the fraction of truly present species appearing in the model's $k$ highest-scoring predictions.
-
-\textbf{Calibration.} At probability thresholds of 5\%, 10\%, and 25\% we compute micro-averaged precision, recall, and F1. The 10\% threshold is the primary operating point, being the threshold at which the BirdNET app and related tools decide whether a species is plausible at a given location and week. We also report the mean list length (species exceeding the threshold per sample) and the list ratio (predicted list length divided by true list length), which reveals whether the model over- or under-predicts species counts.
-
-\textbf{Observation bias.} A model that memorizes observation density, predicting many species in New York and few in Amazonia, would achieve respectable mAP while having learned nothing about ecology. We measure susceptibility to this in two ways. Validation samples are split into quartiles by the observation density of their H3 cell, where density is the summed length of the recorded species lists at that location and serves as a survey-effort proxy; we report mAP separately for the sparsest and densest quartiles and their ratio. Separately, we compute the Pearson correlation between observation density and the number of species predicted above the 10\% threshold. A high positive correlation is the signature of a model that has absorbed sampling bias rather than filtered it out.
-
-\textbf{Rare species.} To ensure aggregate metrics do not mask failures on conservation-relevant taxa, we track per-species average precision for a curated watchlist of 18 endemic and restricted-range species drawn from Hawaii, New Zealand, and the Galápagos, plus Kagu, California Condor, and Whooping Crane. Appendix~\ref{sec:C-watchlist-species} lists them. Watchlist AP is the unweighted mean across watchlist species with at least one positive sample in the validation set.
-
-\subsubsection{GeoScore}
-\label{sec:geoscore}
-
-GeoScore is a weighted average of the seven components in Table~\ref{tab:geoscore}, each normalized to $[0, 1]$ where higher is better. It penalizes a model that excels on one axis, such as raw ranking, while failing on another, such as predicting far too many species per location. Components that are unavailable, for instance holdout mAP when no holdout regions are defined, are dropped and the remaining weights renormalized, which keeps GeoScore comparable across runs with different evaluation configurations. Ranking quality receives 40\% of the weight and bias robustness 25\%, list calibration 15\%, and the remaining 20\% is split between geographic generalization and rare-species coverage. These weights were set before the ablation study and held fixed throughout. Appendix~\ref{sec:A-geoscore-component-definitions} gives the exact transformations.
-
-\begin{table}[htbp]
-\centering
-\caption{GeoScore components and weights.}
-\label{tab:geoscore}
-\small
-\begin{tabularx}{\linewidth}{llL}
-\toprule
-Component & Weight & What it measures \\
-\midrule
-mAP & 0.20 & Mean per-sample average precision: how well the model ranks present species above absent ones across the full vocabulary. \\
-F1 @ 10\% & 0.20 & Micro-averaged F1 at a 10\% probability threshold, a direct measure of predicted species-list quality at the practical operating point. \\
-List ratio @ 10\% & 0.15 & Mean ratio of predicted to true species count at 10\% threshold, transformed via exp($-|$log r$|$) so that over- and under-prediction are penalized symmetrically on a log scale. \\
-Watchlist AP & 0.10 & Mean average precision across 18 endemic and restricted-range species. \\
-Holdout mAP & 0.10 & mAP computed exclusively on geographically held-out regions. \\
-Density ratio & 0.20 & Ratio of mAP in the sparsest observation-density quartile to mAP in the densest, transformed via min(r, 1/r) so that under- and over-correction are penalized symmetrically. \\
-Pred--density corr & 0.05 & Pearson correlation between observation density and predicted species count at 10\% threshold, transformed as max(0, 1 $-$ $|$r$|$). \\
-\bottomrule
-\end{tabularx}
-\end{table}
-
-\subsubsection{Reference Comparisons}
-\label{sec:protocols}
-
-Beyond the internal validation split, we evaluate the production model against two external references.
-
-\textbf{eBird Status and Trends.} We compare occurrence predictions against S\&T 2023 median abundance surfaces \citep{fink2024ebird} for 10 species spanning diverse migration strategies and geographic extents: long-distance migrants (Amur Falcon, Bobolink, Common Swift, Northern Wheatear), medium-distance migrants (European Bee-eater, Ruby-throated Hummingbird, Rufous Hummingbird, Wilson's Warbler), and residents (Blue-and-yellow Macaw, Northern Cardinal). Each species is evaluated at week 1 (early January) and week 26 (mid-July). Both surfaces are projected onto a shared 0.5\textdegree{} global grid (360 $\times$ 720 = 259,200 cells). Because S\&T outputs relative abundance while our model outputs occurrence probability, direct value comparison is not meaningful, so both are binarized: S\&T cells with any positive abundance count as present, and geomodel predictions are thresholded at a single global value chosen to maximize mean F1 across all 20 species-week pairs. That optimum is 0.167; we round down to $t = 0.15$, within 0.3\% of optimal mean F1, because a round number is easier to communicate and apply. All metrics are computed within the S\&T valid mask, so the geomodel is not penalized for predicting in regions S\&T does not cover. We report Jaccard index, precision, recall, F1, and AUC, the last computed from the geomodel's continuous probability against S\&T binary presence.
-
-\textbf{BirdNET app submissions.} The second comparison evaluates the deployed configuration, in which the geomodel is applied after the acoustic classifier and asked only whether a species is plausible at a given location and week. From the 39.6\,M app submissions recorded in 2025, each a short recording with a location, a timestamp, and the on-device classifier's top detections \citep{wood2022machine}, we retain those with a confident on-device detection (score > 0.5), no human vocalization among the ten reported classes, a duration of 2.5--3.5\,s so that a single centered 3\,s window covers the recording, and valid coordinates and date. This yields 1,718,002 candidates, of which 83.7\% are European. We subsample with an equal quota per occupied H3 resolution-2 cell (about 86,000\,km$^2$), rotating over cells and over devices within each cell and redistributing the quota of exhausted cells, giving 100,032 recordings across 1,216 cells with the European share reduced to 39.0\%. Each recording's centered 3\,s window is classified with the BirdNET+ V3.0 developer preview (\texttt{V3.0-preview3.1\_Global\_11K}, 11,560 classes, 32\,kHz input; \citealp{lasseck2026birdnetv3}). For every top-3 prediction of class \emph{Aves} we query the geomodel at the recording's latitude, longitude, and week and mark the prediction rejected if its occurrence probability falls below the same $t = 0.15$. Classes are matched by scientific name; 99.37\% of bird predictions have a geomodel counterpart, and the remainder are excluded rather than counted as rejections. Appendix~\ref{sec:F-post-filter-study-selection-and-sampling} gives the full selection and sampling detail.
-
-The quantity this second comparison measures is \emph{selectivity}: how much of the candidate list the filter removes, and at which ranks and confidence levels. Whether the underlying identifications are correct is not measured, because these submissions carry no verified identifications.
+The model is queried once with the location and week of a recording, and detections of species that score below 0.1 are removed or, more conservatively, retained only when the confidence of the acoustic classifier is high. The rescaling is part of the exported network, which is provided for PyTorch, ONNX, TensorFlow Lite and Core ML. With 8-bit weights the ONNX file occupies 9.9\,MB. Over the 2,325 benchmark cells and all 48 weeks its scores differ from those of the 32-bit model by more than 0.02 for 0.14\,\% of the outputs and by at most 0.10. Of the species that pass at 0.1 with either set of weights, 1.3\,\% pass with only one, on average 3.4 of the 265 species of all groups that pass per query, and the share of regular species that pass, pooled over all cell-weeks, is 98.6\,\% with either. All results below are for the 32-bit model.
 
 
-\section{Results}
+\section{Experiments and results}
 \label{sec:results}
 
-\subsection{Ablation Study}
-\label{sec:res-ablation}
+\subsection{Evaluation data and measures}
+\label{sec:evaluation}
 
-The ablation comprises 46 grid-search experiments (Stages A--G) plus 60 Bayesian propagation-parameter optimization trials (Stage H). Each grid stage isolates one design dimension, selects a single winner by GeoScore, and carries that configuration forward. This greedy, sequential protocol is more sample-efficient than full factorial search while still quantifying the marginal contribution of each factor. All experiments share a common base configuration: batch size 1024, 20 training epochs, AdamW with cosine-annealed learning rate ($10^{-3}$), patience-5 early stopping on GeoScore, location-based split, no yearly encoding, and a minimum species-observation threshold of 50. Holdout regions were not used during ablation, so the holdout mAP component of GeoScore is absent and the remaining weights are renormalized. We report the best-epoch GeoScore for each run. Table~\ref{tab:stages} summarizes the stage winners; full per-run tables are in Appendix~\ref{sec:B-full-ablation-results-tables}.
+We evaluate the model against two references, because verified labels do not exist at this scale. The first is its effect on detections from field recordings, which measures the intended use directly but lacks verified labels (Section~\ref{sec:filter}). The second is a benchmark of weekly eBird checklist frequencies, which provides a quantitative reference for birds at many locations. For 2,325 cells distributed over all continents we obtained, per week, the share of complete checklists that report each species. Within a cell and week we call a species \emph{regular} if it appears on at least 1\,\% of checklists, \emph{scarce} between 0.1 and 1\,\%, \emph{vagrant} below 0.1\,\%, and \emph{unreported} if it appears on no checklist. Because a frequency of zero indicates absence only where many checklists exist, cell-weeks are stratified by the number of checklists per year in that week, averaged over ten years, into sparsely (10 to 99), moderately (100 to 999) and well-observed ones (1,000 or more); the frequencies rest on about ten times as many checklists. The benchmark is not a held-out test set. Records from eBird are part of the training data through GBIF, so the benchmark measures how closely the network reproduces checklist frequencies after they have been merged with other sources, converted to encounter rates and distilled, and not how well the model predicts unobserved locations. \todo{Results for cells and for a year withheld from training.}
 
-\begin{table}[!ht]
+We report four measures on the benchmark and state them in percent. \emph{Top} is the fraction of the summed frequency of the 20 species with the highest frequency that is captured by the 20 highest-scoring species of the model, averaged over the three strata; it describes the ranking of common species. For \emph{Clean}, a cut-off on the score is set in each cell-week such that 95\,\% of its regular species pass, which is usually a higher cut-off than 0.1. Clean is the share of regular and scarce species among all species that then pass, pooled within a stratum and averaged over the moderately and well-observed strata; it describes how many vagrant or unreported species accompany the regular ones. \emph{Reach} is the share of regular species that score 0.1 or higher in sparsely observed cell-weeks. \emph{Season} is the median, over cells with at least 24 moderately or well-observed weeks and their species whose frequency varies by at least five percentage points, of the Pearson correlation across those weeks between the predicted encounter rate and the checklist frequency.
+
+The four measures respond to different faults: a model can rank the common species well and still return long lists of unlikely ones, or keep its lists short by dropping regular species where data are sparse, or be right on average over the year and wrong in each season. We therefore summarise them in one number, the GeoScore, defined as their unweighted mean; a value of 100 would mean that the model ranks the common species exactly as the checklists do, passes only regular and scarce species, loses no regular species in sparsely observed cell-weeks, and follows every seasonal cycle. Training configurations were selected by GeoScore on this benchmark, so the reported values are optimistically biased.
+
+A second, denser sample of eBird checklist frequencies, for the cells at 42,170 points of a regular grid, serves to count two kinds of gross error: species that are reported on at least 10\,\% of the checklists of a cell and week, which we call \emph{frequent}, but score below 0.1, and species that score 0.9 or higher although no checklist of the cell and week reports them.
+
+\subsection{Application to acoustic detections}
+\label{sec:filter}
+
+In the detection study we apply the model to recordings made with the BirdNET app \citep{wood2022machine}. The sample comprises about 100,000 recordings from 2025, sampled with equal numbers per 5\textdegree{} square \todo{(confirm design)}, each with coordinates, date and the three highest-ranked species of the acoustic classifier. Verified labels are not available at this scale, and we use two proxy groups instead. \emph{Likely true} detections are top-ranked predictions with a classifier confidence of at least 0.9 (48,364 detections). \emph{Likely false} detections are second- and third-ranked predictions with a confidence below 0.3 (175,291 detections), most of which are alternatives that the classifier itself considers improbable. A confident prediction can be wrong, and a low-ranked candidate can be a species that is in fact audible in the recording.
+
+\begin{table}[htb]
 \centering
-\caption{Stage winners: the best configuration carried forward from each ablation stage. Density ratio is mAP in the sparsest observation quartile divided by mAP in the densest, so values near 1.0 indicate spatially unbiased predictions; LR@10\% is the list ratio at the 10\% probability threshold, where values near 1 are better calibrated.}
-\label{tab:stages}
-\small
-\resizebox{\linewidth}{!}{%
-\begin{tabular}{llrrrrrrrrr}
-\toprule
-Stage & Description & GeoScore & mAP & mAP (sparse) & mAP (dense) & F1@10\% & LR@10\% & Watchlist AP & Density Ratio & pred--density r \\
-\midrule
-A & BCE, light label smoothing & 0.422 & 0.543 & 0.276 & 0.847 & 0.511 & 6.43 & 0.701 & 0.33 & 0.797 \\
-B & Scale 2.0, coordinate-only & 0.431 & 0.547 & 0.282 & 0.849 & 0.519 & 6.06 & 0.730 & 0.33 & 0.795 \\
-C & No env task, propagation on & 0.564 & 0.694 & 0.872 & 0.719 & 0.499 & 4.72 & 0.638 & 1.21 & 0.831 \\
-D & 8 spatial + 8 temporal harmonics & 0.566 & 0.698 & 0.877 & 0.720 & 0.509 & 4.45 & 0.612 & 1.22 & 0.827 \\
-E & Jitter on, yearly off & 0.566 & 0.697 & 0.876 & 0.719 & 0.505 & 4.55 & 0.635 & 1.22 & 0.830 \\
-F & Observation cap at 5000 & 0.388 & 0.207 & 0.344 & 0.194 & 0.169 & 1.55 & 0.415 & 1.78 & 0.531 \\
-\textbf{H} & \textbf{Optimized propagation} & \textbf{0.638} & \textbf{0.781} & \textbf{0.809} & \textbf{0.831} & \textbf{0.602} & \textbf{3.48} & \textbf{0.535} & \textbf{0.973} & \textbf{0.870} \\
-\bottomrule
-\end{tabular}
-}
-\end{table}
-
-\textbf{Loss family (Stage A, 12 runs).} Three settings per family (conservative, default, aggressive) were tested at reference model scale with a moderate environmental task weight. All 12 runs achieve nearly identical mean average precision (0.536--0.544), while calibration varies by orders of magnitude. BCE produces a list ratio at the 10\% threshold of approximately 6. ASL down-weights easy negatives so aggressively that predicted lists inflate instead: its most aggressive setting yields LR@10\% = 979, at which point the model predicts nearly every species at every location. Focal loss shows the same pattern at reduced severity. AN loss is the second-best family and trails BCE by roughly 11\% in GeoScore. BCE with light label smoothing (0.05) achieves the highest GeoScore (0.422) and a watchlist AP of 0.701.
-
-\textbf{Capacity and representation mode (Stage B, 9 runs).} Three model scale factors (0.5$\times$, 1.0$\times$, 2.0$\times$) were crossed with three representation modes: coordinate-only, environmental auxiliary regression, and environment plus habitat head. Model scale dominates both representation choices. GeoScore, mAP, and F1@10\% improve monotonically from the smallest to the largest model within every mode (GeoScore 0.408 $\rightarrow$ 0.431 for coordinate-only), and coordinate-only wins at scale 2.0. At the largest scale the environmental mode achieves slightly higher raw mAP (0.552 versus 0.547) at the cost of worse calibration, netting a lower GeoScore. The habitat head improves no metric at any scale (Appendix~\ref{sec:E-refuted-design-choices}). Watchlist AP is the one metric that does not track scale monotonically --- it fluctuates within the environmental and habitat modes --- but the largest coordinate-only model still achieves the best endemic-species performance in the stage (0.730).
-
-\textbf{Observation bias and label propagation (Stage C, 8 runs).} Two mechanisms were tested against observation bias: the environmental auxiliary task at four weight levels, and label propagation. Enabling propagation raises GeoScore from approximately 0.43 to 0.56, a 31\% improvement. The gain is a structural redistribution: mAP in the sparsest observation-density quartile rises from 0.28 to 0.87 (+210\%) while mAP in the densest quartile falls from 0.85 to 0.72 ($-$15\%), and the density ratio moves from 0.33 to 1.21. Watchlist AP drops from 0.724 to 0.638 over the same change, as propagated pseudo-labels blur the boundaries of highly range-restricted species. The environmental auxiliary task has no measurable effect: across all four weight levels GeoScore varies by less than 1\% in both propagation regimes.
-
-\textbf{Encoding, augmentation, and data interventions (Stages D--G, 17 runs).} All six harmonic configurations span 0.004 in GeoScore (0.562--0.566), with the maximum setting (eight harmonics each for coordinates and week) winning narrowly. Coordinate jitter and yearly encoding produce differences below 0.3\%; jitter is marginally positive (+0.1\% GeoScore) and yearly encoding consistently negative. Capping observations per species is destructive: a cap at 5000 cuts GeoScore from 0.566 to 0.388 as species discrimination collapses (mAP 0.697 $\rightarrow$ 0.207), a cap at 50,000 preserves reasonable mAP (0.521) with a modest GeoScore penalty (0.457), and a cap at 500 collapses entirely (GeoScore 0.092). Under capping the density ratio improves to 1.78, past the ideal balance of 1.0, which GeoScore penalizes symmetrically. Vocabulary scaling within the capped regime shows GeoScore at 5000 species (0.434) exceeding the full vocabulary at 11,827 species (0.388), with mAP decreasing monotonically from 0.879 at 10 species to 0.207 at 11,827.
-
-\textbf{Propagation parameters (Stage H, 60 trials).} Stage H optimizes six propagation parameters. Beyond the three used in earlier stages (neighbor count, search radius, sparsity threshold), it introduces an environmental-distance gate, a per-species range cap measured from the nearest original observation, and a range-spread factor scaling each species' observed range diameter. An initial exploratory search exposed a failure mode of the objective: without explicit constraints the optimizer drove the search radius to 4,946\,km, against a 5,000\,km ceiling, and the range-spread factor to its upper bound. More propagation raises mAP, F1, and list calibration monotonically, and in that first search the density-ratio and watchlist components that would have counterbalanced them were not recorded and so dropped out of the renormalized GeoScore, leaving nothing to penalize ecologically implausible transfer. Restoring those components and bounding expansion by distance from the nearest true observation removes the behavior. The optimized configuration ($k$ = 20, max radius 976\,km, sparsity threshold 12, max spread 0.93, environmental gate 4.99, range cap 1471\,km) yields the best discrimination among the constrained configurations (mAP 0.781) together with a near-balanced density ratio of 0.973 and the highest GeoScore (0.638). Watchlist AP under this configuration is 0.535.
-
-\textbf{Hypotheses.} Table~\ref{tab:hypotheses} records the resolution of the nine hypotheses that motivated the ablation: five confirmed, three confirmed with qualifications, one refuted.
-
-\begin{table}[!ht]
-\centering
-\caption{Resolution of the nine ablation hypotheses.}
-\label{tab:hypotheses}
-\small
-\begin{tabularx}{\linewidth}{lLL}
-\toprule
-\# & Hypothesis & Result \\
-\midrule
-H1 & Environmental auxiliary task improves sparse-region robustness & \textbf{No.} Environmental task weight has no effect in either propagation regime. \\
-H2 & Label propagation helps under-observed regions & \textbf{Yes.} The largest single effect: +31\% GeoScore, +210\% sparse-region mAP. \\
-H3 & Habitat head improves transfer to low-observation regions & \textbf{No.} Adds complexity without benefit at any model scale. \\
-H4 & Larger models need environmental guidance for robust transfer & \textbf{Partial.} Larger models help uniformly, but do not need env guidance. \\
-H5 & Loss function affects calibration more than ranking & \textbf{Yes.} All losses achieve similar mAP; calibration varies by 100$\times$. \\
-H6 & Coordinate jitter improves generalization & \textbf{Weakly.} Marginal positive signal (<0.5\%), not decisive. \\
-H7 & Yearly encoding captures inter-annual trends & \textbf{No.} Consistently hurts; cyclical week encoding suffices. \\
-H8 & Observation capping reduces spatial bias & \textbf{Mixed.} Improves equity metrics but destroys species discrimination. \\
-H9 & Model capacity limits performance at large vocabularies & \textbf{No.} Scores decline smoothly from 10 to 11,827 species rather than at a capacity cliff, and quadrupling model scale buys only 5.5\% (Stage B); per-species data sparsity is the bottleneck. \\
-\bottomrule
-\end{tabularx}
-\end{table}
-
-\textbf{Production configuration.} The ablation favors the largest scale tested (2.0), but at roughly 47M parameters it would occupy about 94\,MB in FP16, and scale 1.0 produces a 14\,MB FP16 model that still misses the 10\,MB deployment target. Scale 0.75 (3.8M parameters, about 7\,MB in FP16) retains most of the capacity benefit of scale 1.0 while fitting comfortably on mobile phones and embedded sensors, and is the configuration used for the two reference comparisons that follow. The environmental auxiliary task is retained during training at negligible cost.
-
-\subsection{Comparison with eBird Status and Trends}
-\label{sec:res-ebirdst}
-
-Across the 20 species--week pairs, discrimination is uniformly strong: mean AUC is 0.975, and only two pairs fall below 0.95, Common Swift in July (0.943) and Northern Wheatear in July (0.880). Threshold-dependent overlap varies more widely, from 0.199 to 0.795 in Jaccard, with a mean of 0.632 and a mean F1 of 0.764. At $t = 0.15$ mean precision is 0.683 and mean recall is 0.910, and recall exceeds precision in 15 of 20 comparisons: the model claims presence in cells where S\&T does not, predominantly at range margins, rather than missing core range. Table~\ref{tab:ebirdst} in Appendix~\ref{sec:H-ebirdst-full-results} gives all five metrics per species and week.
-
-Measured precision should be read as a lower bound rather than an estimate. S\&T publishes nothing outside its modeled regions, and within them it does not assert presence in cells whose sampling cannot support the claim, so a cell we mark present and S\&T does not is ambiguous between our false positive and their abstention.
-
-European Bee-eater achieves the highest overlap in both seasons (Jaccard 0.795 and 0.772) and Common Swift is strong in both (0.764, 0.767). Blue-and-yellow Macaw, a tropical resident, is stable across seasons (0.690, 0.720). For several migrants, particularly both hummingbirds and Wilson's Warbler, January Jaccard is substantially lower than July, driven by lower precision. Rufous Hummingbird in January is the weakest pair (Jaccard 0.199, F1 0.331), where the model over-extends the species' narrow wintering corridor in southern Mexico. Seasonal reversals are reproduced: Common Swift shifts from sub-Saharan Africa in January to the Palearctic in July, Bobolink between South and North America, and Amur Falcon from southern Africa to central Asia (Figure~\ref{fig:rangemaps}).
-
-\begin{figure}[htbp]
-\centering
-\begin{subfigure}[t]{0.32\linewidth}
-  \includegraphics[width=\linewidth]{figures/ebirdst_amufal1_week1.png}
-  \caption{Amur Falcon, week 1}
-\end{subfigure}
-\hfill
-\begin{subfigure}[t]{0.32\linewidth}
-  \includegraphics[width=\linewidth]{figures/ebirdst_comswi_week1.png}
-  \caption{Common Swift, week 1}
-\end{subfigure}
-\hfill
-\begin{subfigure}[t]{0.32\linewidth}
-  \includegraphics[width=\linewidth]{figures/ebirdst_boboli_week1.png}
-  \caption{Bobolink, week 1}
-\end{subfigure}
-
-\vspace{6pt}
-
-\begin{subfigure}[t]{0.32\linewidth}
-  \includegraphics[width=\linewidth]{figures/ebirdst_amufal1_week26.png}
-  \caption{Amur Falcon, week 26}
-\end{subfigure}
-\hfill
-\begin{subfigure}[t]{0.32\linewidth}
-  \includegraphics[width=\linewidth]{figures/ebirdst_comswi_week26.png}
-  \caption{Common Swift, week 26}
-\end{subfigure}
-\hfill
-\begin{subfigure}[t]{0.32\linewidth}
-  \includegraphics[width=\linewidth]{figures/ebirdst_boboli_week26.png}
-  \caption{Bobolink, week 26}
-\end{subfigure}
-\caption{Range overlap with eBird Status and Trends for three long-distance migrants in January
-(top) and July (bottom). Purple marks cells the geomodel predicts but S\&T does not, green marks
-cells S\&T reports but the geomodel misses, and yellow marks agreement. Each species reverses
-hemispheres between the two weeks. The characteristic disagreement is a purple fringe at range
-margins. Residents and the remaining comparison species are shown in
-Appendix~\ref{sec:H-ebirdst-full-results}.}
-\label{fig:rangemaps}
-\end{figure}
-
-\subsection{Post-Filter Study on BirdNET App Submissions}
-\label{sec:res-filter}
-
-At $t = 0.15$ the geomodel rejects 58,396 of 296,251 bird predictions across the study set (19.7\%). Table~\ref{tab:filter} breaks that rate down by prediction rank and classifier confidence. The filter removes 25.7\% and 28.9\% of second- and third-ranked candidates but 4.8\% of top-1 predictions and 2.1\% of predictions above 0.90 confidence. Above a confidence of 0.25 the rejection rate declines monotonically and steeply (Figure~\ref{fig:filter}a). Per recording, 2.38 of 2.96 scored bird candidates survive; 41.1\% of recordings lose at least one candidate and 2.0\% lose every scored candidate, the case in which a post-filter would return an empty candidate list.
-
-Between $t = 0.02$ and $t = 0.20$ the rank-1 rejection rate moves only from 2.5\% to 5.8\% while rank-2/3 rejections stay above 20\% throughout, because the geomodel's scores for top-1 predictions are strongly bimodal (median 0.843). Only beyond $t = 0.3$ does the cost to top-1 predictions rise sharply, reaching 16.3\% at $t = 0.5$.
-
-Rejection rates vary strongly by region: 11.2\% in North America and 14.5\% in Europe against 34.6\% in Asia and 46.4\% in Africa (Figure~\ref{fig:filter}d; per-region counts in Appendix~\ref{sec:F-post-filter-study-selection-and-sampling}).
-
-The seven species removed most frequently are all ones a global classifier is expected to over-predict outside their ranges: Northern Cardinal (2,974 rejections, almost all as low-scoring rank-2/3 candidates), Common Blackbird (1,007, predominantly in Asia and Africa), Italian Sparrow (927), American Robin (736, predominantly in Europe and Asia), Eurasian Chaffinch (685, predominantly in Africa), African Chaffinch (597, predominantly in Europe), and Red-winged Blackbird (489). The two chaffinches are the mirror-image case: a confusable species pair whose members the classifier proposes on each other's continent. Of the 839 North American cardinal rejections, 80.2\% lie west of 100\textdegree{}\,W or north of 50\textdegree{}\,N.
-
-\begin{table}[!ht]
-\centering
-\caption{Geomodel post-filter on the top-3 bird predictions of the study set at threshold 0.15; confidence buckets pool all three ranks.}
+\caption{Detection study: share of detections from app recordings removed by the filter at three thresholds, in percent, for the two proxy groups and for all detections by rank in the classifier output. The last row gives the number of detections in each group.}
 \label{tab:filter}
-\small
-\begin{tabular}{lrrr}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lccccc@{}}
 \toprule
-Prediction group & Predictions & Rejected & Rejection rate \\
+ & likely true & likely false & \multicolumn{3}{c}{all detections at rank} \\
+\cmidrule{4-6}
+threshold & (rank 1, confidence $\geq 0.9$) & (rank 2--3, confidence $< 0.3$) & 1 & 2 & 3 \\
 \midrule
-Rank 1 & 99,764 & 4,769 & \textbf{4.8\%} \\
-Rank 2 & 97,941 & 25,192 & 25.7\% \\
-Rank 3 & 98,546 & 28,435 & 28.9\% \\
-Confidence 0.90--1.00 & 50,324 & 1,064 & \textbf{2.1\%} \\
-Confidence 0.75--0.90 & 37,093 & 1,187 & 3.2\% \\
-Confidence 0.25--0.50 & 17,993 & 3,214 & 17.9\% \\
-Confidence 0.05--0.10 & 21,604 & 7,985 & \textbf{37.0\%} \\
-Rank-2/3 below confidence 0.05 & 127,622 & 36,685 & 28.7\% \\
-\textbf{All bird predictions} & \textbf{296,251} & \textbf{58,396} & \textbf{19.7\%} \\
+0.05 & 1.0 & 26.7 & 3.2 & 23.1 & 26.2 \\
+0.10 & 1.2 & 28.4 & 3.6 & 24.4 & 27.9 \\
+0.15 & 1.5 & 29.5 & 4.0 & 25.4 & 29.0 \\
+\midrule
+detections & 48,364 & 175,291 & \todo{n} & \todo{n} & \todo{n} \\
 \bottomrule
-\end{tabular}
+\end{tabular*}
 \end{table}
 
-\begin{figure}[htbp]
+At a threshold of 0.1 the filter removes 1.2\,\% of the likely true detections and 28.4\,\% of the likely false ones (Table~\ref{tab:filter}). The remaining 72\,\% of the likely false detections score 0.1 or higher and are retained. Top-ranked detections of any confidence are removed more often (3.6\,\%) than the likely true subset, as expected if low-confidence top predictions contain more errors. Between thresholds of 0.05 and 0.15 the two shares change by 0.5 and 2.8 percentage points. \todo{State whether the submissions had already passed a location filter in the app, and the classifier version.} \todo{Larger samples from two years; results by region, season and classifier confidence; removal rates over the full range of thresholds as a figure; a comparison of filtering with re-ranking by the product of score and confidence; a worked example for one location.}
+
+\subsection{Agreement with eBird checklists}
+\label{sec:res-bench}
+
+At the threshold of 0.1, between 98.3 and 98.7\,\% of the regular species of a cell-week pass in each of the three classes of observation density (Table~\ref{tab:bench} in the appendix). A high pass rate for regular species is expected from the construction of the score, which places 0.1 at a rate of 0.3\,\% whereas regular species are reported on at least 1\,\% of checklists. Its cost is visible in the other classes. A query returns between 205 and 238 bird species on average. In well-observed cell-weeks, where an unreported species is most likely to be absent, 59\,\% of the returned species are regular, 22\,\% scarce, 9\,\% vagrant and 10\,\% unreported, and 44\,\% of all vagrant species pass. In sparsely observed cell-weeks nearly half of the returned species are unreported; many of these are species that a larger number of checklists would have recorded, so this share is an upper bound on the error and not an estimate of it. Fewer than 1\,\% of the unreported species pass, but because nearly all of the 10,964 bird species are unreported in any one cell-week, this still amounts to between 20 and 100 species per query. The four summary measures of the released model are given in Table~\ref{tab:recipe} (last row; the comparison is explained in Section~\ref{sec:experiments}): its 20 highest-scoring species account for 88.3\,\% of the checklist frequency of the 20 with the highest frequency, and 86.1\,\% of the species that pass when 95\,\% of the regular species are retained are regular or scarce. On the dense grid, in cell-weeks with at least 100 checklists, 0.28\,\% of the frequent species score below 0.1, and 1,397 combinations of species and cell-week score 0.9 or higher without a report on any checklist. \todo{Bootstrap intervals over cells; rows for 8-bit weights, a single teacher and the teacher ensemble.}
+
+Seasonal agreement is moderate, with a median correlation between predicted rate and checklist frequency over the year of 0.55 (Season, 55.3 in Table~\ref{tab:recipe}). When a migrant has left a cell its score falls, but not always below the threshold. We measure this in the benchmark cells with at least 24 moderately or well-observed weeks, for species that reach a frequency of 5\,\% in the cell in some week. A week counts as off-season for a species if no checklist reports it in that week or in the two weeks before and after. Of these off-season weeks 22.8\,\% still pass at 0.1 (Table~\ref{tab:season}), while the score falls below 0.1 in 0.2\,\% of the weeks in which the species is on at least 5\,\% of checklists. This last rate is lower than the 1.3 to 1.7\,\% of regular species that fail above, probably because regular species include those between 1 and 5\,\% and are counted in all cell-weeks, also sparsely observed ones. The 0.28\,\% reported for frequent species refers to the dense grid, a different sample of cells. The off-season pass rate is highest, at 51\,\%, for species that are missing from the checklists in less than a quarter of the year, where a missing report is least likely to mean absence, and falls to 9\,\% for species that are absent for more than three quarters of it. Species of this last group, which are present for a few weeks only, are missed far more often in season, in 60\,\% of 127 weeks, although they account for a small part of all misses. Of all off-season scores 7.1\,\% reach 0.3, which corresponds to an encounter rate of about 1\,\%, and 2.0\,\% reach 0.5. A threshold placed low on the rate scale accounts for part of the off-season passes, but not for all of them: some off-season scores lie far above the threshold (Section~\ref{sec:res-maps}), so the predicted rate itself is too high. Both effects limit how much of the off-season error of an acoustic classifier the filter can remove. \todo{Comparison with eBird Status and Trends ranges for selected species.}
+
+\subsection{Contribution of the training procedure}
+\label{sec:experiments}
+
+To quantify what the elements of Section~\ref{sec:model-train} contribute beyond plain distillation, we compare the full training procedure with a student that is trained on one teacher instead of the mean of three, without the local average and the seasonal rule, and with cells drawn uniformly (Table~\ref{tab:recipe}); the range and sea rules and the minimum for humans and domestic animals apply in both. The comparison covers the four changes together and does not attribute the difference to any one of them. The plain runs were also trained on data without the per-region resolution of split species names, so part of the difference, in particular in the unreported high scores, may stem from the data. \todo{Repeat the plain runs on identical data.} In the comparison with two seeds, the GeoScore of the full procedure without the regional form of the seasonal rule is about two points higher, against a difference of at most 0.2 points between seeds, and the share of frequent species that score below 0.1 is half as large, 0.28 against 0.57\,\%. The number of unreported combinations of species, cell and week with scores of 0.9 or higher is also lower, by 42 to 52\,\%. This last result is partly a consequence of the seasonal rule itself, which sets targets to zero where records are missing, and is weaker evidence.
+
+The released model differs from the first of these runs (seed a) only in the regional form. Its GeoScore is 0.2 points lower before rounding (82.04 against 82.26), slightly more than the difference between the two seeds (0.16). The share of frequent species below 0.1 is the same, the count of unreported high scores lies within the range of the two seeds, and the off-season pass rate is 22.8\,\% with the regional form and 22.9\,\% without. The benchmark therefore does not support the regional form; it is included on the evidence of maps of summer visitors in winter alone. The regional form changes targets only in cells with no record of any species in the surrounding 1\textdegree{} squares in the weeks concerned, which the benchmark does not sample. It sets 0.08\,\% of all combinations of species, week and box to absent, for 2,163 species; for the Northern Wheatear (\textit{Oenanthe oenanthe}), a summer visitor, the number of cells of a 0.5\textdegree{} grid north of 45\textdegree{}\,N in which it scores 0.1 or higher in early January falls from 141 to 57. Across all species the effect is small: on a global 1\textdegree{} grid in four weeks spread over the year, the number of combinations of species and grid point that score 0.1 or higher is 0.1 to 0.2\,\% lower with the regional form, and seven species lose at least 20 grid points and at least a fifth of their points in one of the weeks, the Lapland Longspur (\textit{Calcarius lapponicus}) most in absolute terms (2,661 to 2,156 points in early January). Its effect on detections is not evaluated. \todo{Two further experiments on the same data: teacher and student trained without environmental covariates, and presence--absence targets in place of effort-weighted encounter rates.}
+
+\begin{table}[htb]
 \centering
-\begin{subfigure}[t]{0.49\linewidth}
-  \includegraphics[width=\linewidth]{figures/filter_study_rejection_by_confidence.pdf}
-  \caption{Rejection rate}
-\end{subfigure}
-\hfill
-\begin{subfigure}[t]{0.49\linewidth}
-  \includegraphics[width=\linewidth]{figures/filter_study_bucket_volume.pdf}
-  \caption{Prediction volume}
-\end{subfigure}
+\caption{Plain distillation and the full training procedure without the regional form of the seasonal rule (two random seeds each), and the full procedure as released (one seed). Top, Clean, Reach, Season and GeoScore refer to the benchmark of 2,325 cells and are given in percent (Section~\ref{sec:evaluation}); the two error measures refer to the dense grid, in cell-weeks with at least 100 checklists, where frequent species are those on at least 10\,\% of checklists.}
+\label{tab:recipe}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}llccccccc@{}}
+\toprule
+ & & & & & & & frequent species & unreported, score \\
+procedure & seed & Top & Clean & Reach & Season & GeoScore & below 0.1 (\%) & 0.9 or higher (count) \\
+\midrule
+plain distillation & a & 86.3 & 84.4 & 98.2 & 52.3 & 80.3 & 0.57 & 2,843 \\
+ & b & 86.3 & 84.3 & 98.2 & 52.2 & 80.2 & 0.57 & 2,691 \\
+full procedure without\\
+\quad the regional form & a & 88.5 & 86.4 & 98.5 & 55.7 & 82.3 & 0.28 & 1,374 \\
+ & b & 88.4 & 86.2 & 98.5 & 55.3 & 82.1 & 0.27 & 1,571 \\
+full procedure (released) & a & 88.3 & 86.1 & 98.5 & 55.3 & 82.0 & 0.28 & 1,397 \\
+\bottomrule
+\end{tabular*}
+\end{table}
 
-\vspace{8pt}
+\subsection{Spatial and seasonal patterns}
+\label{sec:res-maps}
 
-\begin{subfigure}[t]{0.49\linewidth}
-  \includegraphics[width=\linewidth]{figures/filter_study_threshold_sweep.pdf}
-  \caption{Threshold sensitivity}
-\end{subfigure}
-\hfill
-\begin{subfigure}[t]{0.49\linewidth}
-  \includegraphics[width=\linewidth]{figures/filter_study_rejection_by_region.pdf}
-  \caption{Rejection rate by region}
-\end{subfigure}
-\caption{Geomodel post-filter applied to the top-3 bird predictions of the study set at threshold
-$t = 0.15$. (a) Rejection rate per confidence bucket, split by prediction rank, with the pooled
-rate as a dark line; bars are drawn where at least 25 predictions fall in the bucket. (b) How
-many predictions each bucket holds. (c) Threshold sweep from 0.02 to 0.50; the dashed line marks
-the operating point inherited from the S\&T comparison. (d) Rejection rate by region.}
-\label{fig:filter}
+\begin{figure}[htb]
+\centering
+\includegraphics[width=\linewidth]{figures/richness_seasons.pdf}
+\caption{Left: number of bird species with a score of 0.1 or higher in late June (week 24) on a 0.5\textdegree{} grid over land. Right: late June minus early January (week 1); blue marks more species in June. Classes are of unequal width.}
+\label{fig:richness}
 \end{figure}
 
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.9\linewidth]{figures/species_maps.pdf}
+\caption{Scores of twelve species in early January (week 1, left panel of each pair) and late June (week 24, right panel). Grey marks scores below the threshold of 0.1, in two classes divided at 0.02; blue marks scores that pass. Classes are of unequal width, and the map extent differs between species. Birds: Northern Cardinal (\textit{Cardinalis cardinalis}), Laughing Kookaburra (\textit{Dacelo novaeguineae}), European Robin (\textit{Erithacus rubecula}), Dark-eyed Junco (\textit{Junco hyemalis}), Barn Swallow (\textit{Hirundo rustica}), Amur Falcon (\textit{Falco amurensis}), European Bee-eater (\textit{Merops apiaster}) and Blackpoll Warbler (\textit{Setophaga striata}). Other taxa: Red Deer (\textit{Cervus elaphus}), Mantled Howler Monkey (\textit{Alouatta palliata}), Spring Peeper (\textit{Pseudacris crucifer}) and European Field Cricket (\textit{Gryllus campestris}).}
+\label{fig:species}
+\end{figure}
 
+The number of bird species that score 0.1 or higher (Figure~\ref{fig:richness}) is highest in Amazonia and the Andean foothills, where a single query returns more than 500 species and up to 750, followed by the Congo basin with 300 to 500, and falls below 100 in the central Sahara and in the high Arctic. In the boreal zone and in most temperate regions north of about 45\textdegree{}\,N more species pass in June than in January, by up to 209; western Europe changes little. Most of the tropics and subtropics pass fewer species in June, by up to 148, with the largest losses from Bangladesh to Myanmar, north of the Congo basin and from Zambia to Zimbabwe. The absence of migrants that spend the boreal winter in these regions is one cause. Seasonal movements within the southern continents and seasonal differences in observer activity may contribute, and the figure cannot separate them. Positive differences in central Amazonia and in parts of central and eastern Africa lie in regions with few records and are not interpreted here.
+
+Figure~\ref{fig:species} shows the scores of twelve species in the same two weeks, chosen to include resident, partially migratory and long-distance migratory birds and four species of other taxa. The residents, Northern Cardinal and Laughing Kookaburra, receive nearly identical maps in both weeks. For the partial migrants the scores change within the mapped region. Those of the European Robin fall below the threshold in northern Scandinavia and Russia in January, and those of the Dark-eyed Junco are in the highest class across the south-eastern United States in January and below the threshold in most of that region in June. For long-distance migrants the passing region moves between continents, as for Swainson's Hawk in Figure~\ref{fig:teaser}, which passes in the Argentine pampas and, mostly at lower scores, from western Mexico to northern Colombia in January, and from the Great Plains westwards and south to central Mexico in June. In Kansas the score rises from below 0.1 to above 0.75 within about four weeks in March and April and falls as fast in October. In Buenos Aires province it changes over about two months, and for about a month in each passage both places pass. The Blackpoll Warbler passes in northern South America and on Hispaniola in January and in the boreal forest in June, when a patch of scores between 0.1 and 0.25 remains over southern Venezuela and northern Brazil. The Amur Falcon passes in southern Africa in January and in north-eastern China in June; in January it also scores 0.25 or higher from Bangladesh and north-eastern India to western Myanmar, a region it crosses in autumn and has left by January, which is an off-season pass.
+
+The Barn Swallow and the European Bee-eater show the seasonal weakness of the model most clearly. In January both score below 0.1 in central and northern Europe and reach the highest class in southern Africa. In June their scores fall below the threshold in south-western Africa, but most of the continent further north still passes. The European Bee-eater passes from the Sahara to Zambia, mostly in the class from 0.1 to 0.25. The Barn Swallow scores 0.25 or higher from the Mediterranean coast to the Congo basin, with median scores of 0.67 in the central Sahara, 0.52 in the Sahel and 0.59 in the Congo basin. A score of 0.5 corresponds to an encounter rate near 2\,\% (Equation~\ref{eq:score}), which a species that breeds north of the Sahara is unlikely to reach there in June; Figure~\ref{fig:failures} in the appendix shows further cases.
+
+The four species of other taxa are shown as illustration and not as an evaluation. The Mantled Howler Monkey receives nearly the same map in both weeks. The Red Deer keeps most of its extent, with scores in central Europe one class higher in January than in June. The Spring Peeper, a frog that calls in winter in the south of its range and in spring further north, passes the threshold in the south-eastern United States in January and from the Great Lakes to New England in June, when it is below the threshold on the Gulf coastal plain. The European Field Cricket stays below the threshold in most of central Europe in January, apart from a patch on the Pannonian plain, and passes it from France to the Black Sea in June. \todo{Weekly score and checklist frequency for selected species at four locations as a further figure.}
+
+
+\FloatBarrier
 \section{Discussion}
 \label{sec:discussion}
 
-\subsection{A Filter, Not a Full SDM}
-\label{sec:disc-filter}
+The filter is permissive: at the threshold of 0.1 it removes fewer than 2\,\% of the species that observers report regularly, and in the detection study it removes about one percent of the likely true detections. It also retains more than a fifth of the off-season weeks of a species and more than 70\,\% of the likely false detections. The 28\,\% that it removes are candidates that are implausible by place or season. The remainder presumably include many confusions between species that share a region and a season, which location and date cannot separate, but this is not tested here.
 
-BirdNET Geomodel is not meant to replace curated range maps, effort-corrected abundance surfaces, or independently validated SDMs. Its role is narrower: given a location and a week, narrow a vocabulary of over 10,000 species down to the ecologically plausible subset, so that an audio classifier does not spend probability mass on species that could not realistically be present. A Common Myna flagged in Minnesota, or a European Bee-eater in Brazil, is noise, and suppressing it is the whole job.
+Seasonal absence is the main weakness of the model, and it has two sources. Some off-season passes are consistent with low checklist frequencies, supported by little effort, that cannot be distinguished from absence in training and that a threshold placed low on the rate scale lets pass. Others, such as the Barn Swallow in tropical Africa during the boreal summer (Figure~\ref{fig:species}), carry scores that correspond to a regular species, and here the predicted rate is wrong. The seasonal rule for the distillation targets acts only in cells without records nearby in the weeks concerned and does not address this case.
 
-That framing sets the evaluation bar. A filtering model must reliably include species that are present and not grossly over-include species that are absent; it does not need the accuracy of a published range map, nor to distinguish fine-scale habitat within a 26\,km H3 cell. GeoScore encodes those priorities directly, weighting discrimination and spatial fairness above calibration and rare-species coverage.
+Three limits follow from the design and separate the model from a species distribution model. Encounter rates combine abundance with detectability by human observers, the spatial resolution of 17\,km is coarser than the habitat mosaic of most landscapes, and the threshold admits species beyond their range and season. Maps drawn from the model resemble range maps, but they are a by-product of the filter and should not be used for conservation assessment, for estimating abundance, or for detecting trends, for which dedicated models with explicit treatment of detection and uncertainty exist \citep{fink2023ebird,johnston2021analytical}. Appendix~\ref{app:failures} shows further failure cases, among them migrants that score at or below the threshold in their winter range, probably because they are rarely reported there. Genuine vagrants and range expansions score low by construction, so studies that target them should inspect detections below the threshold.
 
-The two reference comparisons measure different properties of one model, and the contrast between them is the main empirical result of this paper. Scored as a range map against eBird S\&T, the probability surfaces look unremarkable: a mean Jaccard of 0.632 is a moderate overlap. Applied in the deployed configuration, the same surfaces leave 95.2\% of the classifier's primary identifications and 97.9\% of its high-confidence predictions untouched while removing roughly a quarter of the low-ranked alternatives. The over-inclusiveness visible in the first comparison, recall 0.910 against precision 0.683, is what makes the second possible. A variant tuned to maximize Jaccard would plausibly be a worse filter, because precision gained at range margins is paid for in recall exactly where vagrants and range-edge records occur. The model's known over-extension into coastal waters follows the same logic, making the filter more permissive near coasts rather than less.
-
-The deployment constraints follow from the same framing. A heavier model that marginally improves watchlist AP on island endemics would not be a useful trade against the 10\,MB budget, and querying elevation databases or land-cover APIs at detection time is impractical in the field. The 48-week temporal resolution is coarser than the 52-week S\&T calendar but fine enough that no species shifts from present to absent within a single model-week under realistic conditions.
-
-\subsection{The Primacy of Label Propagation}
-\label{sec:disc-propagation}
-
-Label propagation accounts for the two largest GeoScore gains in the ablation, enabling it and then constraining and tuning it, for a cumulative 48\% improvement over the pre-propagation baseline. It works as spatial data augmentation applied to the targets rather than the inputs: copying species lists from observed cells to environmentally similar unobserved cells forces the model to learn distributions in regions where it would otherwise receive no training signal at all. That is why the gain takes the form of a redistribution rather than a uniform lift, with sparse-quartile mAP rising and dense-quartile mAP falling slightly.
-
-The ecological constraints are what keep this honest. Without them the optimizer finds that GeoScore rewards aggressive propagation and pushes radii to the 5,000\,km ceiling of the search space, producing range expansions with no ecological basis; the environmental-distance gate and the per-species range cap redirect it toward plausible cells. The cost is borne by range-restricted species, whose watchlist AP falls from 0.635 to 0.535 as crisp boundaries blur. For a filter that is the acceptable direction of error, and arguably the acceptable population to lose accuracy on, since a species endemic to a single island will not appear in most audio submissions regardless of where the model's confidence boundary sits. It remains the clearest cost of the approach (Section~\ref{sec:limitations}).
-
-\subsection{Calibration, Scale, and Architecture}
-\label{sec:disc-calibration}
-
-The loss-function result is the one we did not expect. All four families rank species almost identically, and what separates them is calibration, which varies by two orders of magnitude. Focal-style down-weighting suppresses easy negatives so effectively that the model begins assigning high probability to nearly everything, which is fatal for a filter operating at a fixed threshold. BCE with light label smoothing avoids that failure mode and is the practical choice for anyone building a similar system.
-
-Model scale gives a consistent but modest return: 5.5\% GeoScore from 0.5 to 2.0 in coordinate-only mode, split evenly between the two doublings. Because the deployment budget binds long before the ablation optimum, scale 0.75 is the production point, and the gap to scale 2.0 is smaller than the gap between having and not having constrained propagation.
-
-The environmental auxiliary task provides no benefit to species prediction. Once the model is large enough, the mapping from coordinates to species occurrence already captures the environmental gradients that matter: elevation, climate, and land cover vary smoothly across space, and a multi-harmonic coordinate encoding has ample capacity to approximate them without being told they exist. We retain the task because it costs nothing measurable and its intermediate representations may be useful for downstream habitat or abundance work. The habitat head is not recommended.
-
-\subsection{Operating the Filter in Practice}
-\label{sec:disc-practice}
-
-Threshold selection is not critical. Across the range $t = 0.02$ to $t = 0.20$ the rank-1 rejection rate moves by roughly three percentage points while rank-2/3 rejections stay above 20\%, because the geomodel's scores for top-1 predictions are strongly bimodal. The consequential decision is whether to filter at all, not where exactly to place the boundary, and $t = 0.15$ inherited from the S\&T comparison is a defensible default that the submission data give no reason to revise.
-
-The filter acts predominantly where the classifier is uncertain. Rejection rates fall monotonically above a classifier confidence of 0.25 and reach 2.1\% in the top bucket; above 0.75 the filter is close to inactive. A confidence-gated variant that applies the geomodel only to the contested middle of the score range would forfeit few rejections while eliminating most of the residual risk to confident predictions. That configuration is preferable wherever false suppression is more costly than a spurious candidate, and it is the most direct extension of this work.
-
-The intervention rate is strongly region-dependent, three to four times higher in Africa and Asia than in North America. Two mechanisms push in the same direction and this study design cannot separate them: the acoustic classifier makes more out-of-range errors where its training data is sparse, and the geomodel's occurrence surfaces are least reliable in the same regions. Under either explanation a globally uniform threshold makes the filter intervene most strongly where both models are least reliable, which is the opposite of what a risk-averse configuration would do. Region-aware thresholds, or thresholds conditioned on local propagation quality, merit investigation before the filter is relied upon for automated data products in these regions; the confidence gate above is the mitigation available without further work.
-
-\subsection{Relation to Existing Approaches}
-\label{sec:disc-related}
-
-The model inherits SINR's coordinate-only paradigm \citep{cole2023spatial} and adds weekly temporal resolution through FiLM conditioning, producing 48 occurrence surfaces per species rather than one static range map. eBird Status and Trends \citep{fink2024ebird} also operates at weekly resolution but models each species independently with effort covariates and adaptive ensembles, achieving greater ecological precision at the cost of being unsuitable for on-device deployment across more than 10,000 species. The finding of \citet{kellenberger2026performance} that deep-learning models match but do not surpass classical SDMs, and underperform for threatened species, is a useful caution: our watchlist component and density-stratified evaluation are designed to surface exactly those failure modes, even though closing them is outside the scope of a filtering model.
-
-\subsection{Limitations}
-\label{sec:limitations}
-
-\textbf{Presence-only data and pseudo-labels.} Absences in our data reflect non-detection, not verified absence, and label propagation fills the resulting gaps with approximations rather than ground truth. The prediction--density correlation remains high at roughly 0.87, so the model still predicts richer communities in heavily surveyed areas; the near-optimal density ratio shows this bias is balanced across quartiles, but the absolute coupling to observer effort has not been eliminated.
-
-\textbf{The model is a climatology.} Occurrence records are pooled across all observation years and collapsed onto a 48-week annual cycle, so the model cannot track real-time range shifts, invasive species spread, or year-to-year population change. Because per-cell labels are set unions, the growth of the observation record over time cannot inflate any individual label, but it still acts through three narrower channels: cells and weeks that only became sampled recently exist as training samples at all because of that growth; the count-based thresholds for vocabulary inclusion and for propagation donor eligibility favor recently well-surveyed cells; and the frequency weights are computed over observation counts dominated by recent years. Because the record is so heavily weighted toward the past decade and a half, the resulting climatology sits close to present-day conditions, which suits the filtering application but makes the model a poor baseline against which to measure change. Quantifying these effects would require a year-aware variant trained with year-level labels, which the current pipeline does not retain.
-
-\textbf{Neither reference comparison is independent.} Both our model and eBird S\&T derive from eBird checklists, so agreement partly reflects a shared data source and disagreement is the more informative signal. S\&T also withholds predictions where observations are sparse, which is exactly where a coordinate-only model extrapolates most and is least checkable, and within its mask it reports thinly sampled cells as absent rather than uncertain. Both effects push measured precision down without evidence that the geomodel is wrong. Validation against expert-curated range polygons, for example BirdLife International, would give a genuinely independent spatial accuracy assessment. The 0.5\textdegree{} comparison grid, roughly 55\,km at the equator, additionally smooths fine-scale range boundaries.
-
-\textbf{The post-filter study measures selectivity, not correctness.} These submissions carry no verified identifications, so the 4.8\% of rejected top-1 predictions cannot be separated into correctly caught out-of-range errors and wrongly suppressed rarities. Vagrants and range-edge records are by construction concentrated in the rejected set, and they are the one population a filter of this kind can harm and the one this evaluation cannot see. A labeled follow-up using the app's explicit user-confirmation field would convert that rejection rate into a genuine false-suppression rate. The selection criteria, a confident on-device detection and a 2.5--3.5\,s duration, also favor short, clean recordings, so rejection rates on the unfiltered submission stream would likely be higher than those reported here.
+Further limitations concern the evaluation. Because the checklist benchmark is not held out (Section~\ref{sec:evaluation}) and the detection study relies on proxy groups (Section~\ref{sec:filter}), the reported figures describe fidelity to the data and approximate removal rates; a test on withheld regions and on expert-verified detections remains to be done. Taxa other than birds make up more than a third of the outputs, are supported by far fewer records, and lack a reference comparable to eBird checklists, so their scores are not evaluated separately here. Finally, the species list is fixed by the taxonomy of the acoustic classifier, and the per-region resolution of split species names can err where few records distinguish the species involved.
 
 
 \section{Conclusion}
 \label{sec:conclusion}
 
-BirdNET Geomodel predicts weekly occurrence probabilities for over 10,000 species from raw geographic coordinates and week of year, with no environmental covariates at inference. A single shared network produces 48 occurrence surfaces per species and compresses global spatiotemporal species distributions into approximately 7\,MB in FP16, replacing hundreds of megabytes of raw observation data and enabling real-time species filtering on mobile phones and embedded acoustic sensors.
+We presented the BirdNET geomodel, a compact spatiotemporal implicit neural representation that provides acoustic classifiers with location- and week-specific expectations for 17,612 species. The model learns effort-normalised encounter rates from open occurrence records, uses environmental covariates only during training through a teacher--student scheme, and returns a score with a fixed threshold. For proxy groups of detections from app recordings it removes 28\,\% of the likely false detections at a loss of 1.2\,\% of the likely true ones. The main open problems are off-season scores that stay above the threshold, the evaluation of taxa other than birds, and validation against expert-verified detections.
 
-The ablation yields three findings. Ecologically constrained label propagation, imputing species lists from well-observed cells to environmentally similar unobserved ones, matters more than the choice of loss function or any architectural variant we tested, and is the only intervention that substantially improves performance in under-surveyed regions. Loss function choice affects probability calibration far more than species ranking, which makes BCE with light label smoothing the default for filtering applications. The model learns environmental gradients implicitly from species co-occurrence, so explicit environmental auxiliary tasks add no measurable benefit to species prediction.
 
-Both reference comparisons support the filter framing. Against eBird Status and Trends the model reproduces range geometry and seasonal migration without environmental inputs, and its dominant error is over-prediction in data-sparse wintering grounds, which is the benign direction for filtering. Applied as a post-filter to the acoustic classifier's top-3 predictions on 100,032 globally balanced app submissions, it removes roughly a quarter of the second- and third-ranked candidates while leaving the large majority of primary and high-confidence identifications untouched. Rejection rates three to four times higher in Africa and Asia than in North America argue for confidence-gated or region-aware thresholds before the filter is relied on for automated data products in under-surveyed regions.
+\section*{Acknowledgements}
 
-Several directions warrant investigation. Extending the model to capture inter-annual range shifts from climate and land-use change would require multi-year temporal encoding and training data with year-level labels. Finer spatial resolution (H3 level 5 or 6) could improve predictions near range boundaries but would demand substantially more training data. Targeted enrichment of observation data in under-surveyed tropical and marine regions would directly benefit propagation quality. Finally, the environmental embeddings learned by the auxiliary task offer a starting point for abundance prediction and habitat classification without additional environmental inputs at inference.
-
-\pagebreak
-\section{Acknowledgements}
-\label{sec:acknowledgements}
-
-Our work in the Cornell K. Lisa Yang Center for Conservation Bioacoustics at the Cornell Lab of Ornithology is made possible by the generosity of K. Lisa Yang to advance innovative conservation technologies to inspire and inform the conservation of wildlife and habitats.
-
-The development of BirdNET is supported by the German Federal Ministry of Research, Technology and Space (FKZ 01|S22072), the German Federal Ministry for the Environment, Climate Action, Nature Conservation and Nuclear Safety (FKZ 67KI31040E), the German Federal Ministry of Economic Affairs and Energy (FKZ 16KN095550), the Fachagentur Nachwachsende Rohstoffe e.V. (FNR, FKZ 2221NR050A), the Deutsche Bundesstiftung Umwelt (project 39263/01), and the European Social Fund.
-
-Species occurrence data were obtained from the Global Biodiversity Information Facility (GBIF; \url{https://www.gbif.org}). Two separate downloads were used in this work:
-
-\begin{enumerate}
-  \item \textbf{Ablation experiments.} eBird, iNaturalist, and observation.org records downloaded
-on 03 March 2026 (GBIF.org, 2026a; \url{https://doi.org/10.15468/dl.x7tzu6}).
-  \item \textbf{Full model training.} All available GBIF datasets containing human observations on animals, downloaded on 29 March 2026
-(GBIF.org, 2026b; \url{https://doi.org/10.15468/dl.hvyha8}).
-\end{enumerate}
-
-All experiments described in this report were run with BirdNET Geomodel release version 3.0.2, available at \url{https://github.com/birdnet-team/geomodel/releases/tag/v3.0.2}.
-
-We thank the millions of citizen scientists whose observations, contributed through eBird (Cornell Lab of Ornithology), iNaturalist, observation.org, and hundreds of other networks, make global-scale species distribution modeling possible. Environmental features were extracted from Google Earth Engine.
-
-\subsection{Use of AI Tools}
-\label{sec:use-of-ai-tools}
-
-AI-assisted tools (e.g., GitHub Copilot, Claude, LanguageTool) were used during the development of this work to aid in programming, debugging, grammar and spelling checks, and literature review. All experiments were designed and configured by the authors, all results were manually verified, and all scientific interpretations and conclusions reflect the authors' own judgment. The authors take full responsibility for the accuracy, integrity, and originality of the work presented in this paper.
+\todo{Funding and data acknowledgements, GBIF and eBird data citations, statement on the use of AI tools.}
