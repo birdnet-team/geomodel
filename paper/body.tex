@@ -163,7 +163,7 @@ Figure~\ref{fig:curves} shows both outcomes for single cells. Near Gda\'nsk and 
 \begin{figure}[htb]
 \centering
 \includegraphics[width=\linewidth]{figures/season_curves.pdf}
-\caption{Weekly eBird checklist frequency (dots; ticks at the lower edge mark weeks without a report) and predicted encounter rate (line) for four combinations of species and benchmark cell, on a logarithmic scale. Shading marks weeks in which the score is 0.1 or higher; the dashed line is the corresponding rate of 0.3\,\%.}
+\caption{Weekly eBird checklist frequency (dots; ticks at the lower edge mark weeks without a report) and predicted encounter rate (line) for four combinations of species and benchmark cell, on a logarithmic scale. The grey band lies below the rate of 0.3\,\% that corresponds to a score of 0.1; a species is removed in the weeks in which its predicted rate lies in the band.}
 \label{fig:curves}
 \end{figure}
 
@@ -176,7 +176,7 @@ To estimate what the elements of Section~\ref{sec:model-train} contribute beyond
 
 The released model differs from the full-procedure run with seed a only in the regional form of the seasonal rule. Its GeoScore is 0.2 points lower before rounding (82.04 against 82.26), slightly more than the difference between the two seeds (0.16), Top and Clean are 0.1 to 0.3 points lower, and the remaining measures lie within the range of the seeds. The benchmark therefore does not support the regional form, which acts only in cells without records nearby, and the benchmark samples no such cells. Its effect is visible in maps of summer visitors in winter. For the Northern Wheatear (\textit{Oenanthe oenanthe}) the number of cells of a 0.5\textdegree{} grid north of 45\textdegree{}\,N that score 0.1 or higher in early January falls from 141 to 57. Across all species the effect is small: on a global 1\textdegree{} grid in four weeks spread over the year, 0.1 to 0.2\,\% fewer combinations of species and grid point score 0.1 or higher, and seven species lose at least a fifth of their points in one of the weeks. \todo{Two further experiments on the same data: teacher and student trained without environmental covariates, and presence--absence targets in place of effort-weighted encounter rates.}
 
-\begin{table}[htb]
+\begin{table}[b]
 \centering
 \caption{Plain distillation and the full training procedure without the regional form of the seasonal rule (two random seeds each), and the full procedure as released (one seed). The plain runs were trained on data without the per-region resolution of split species names. Top, Clean, Reach, Season and GeoScore refer to the benchmark of 2,325 cells and are given in percent (Section~\ref{sec:evaluation}); the two error measures refer to the dense grid, in cell-weeks with at least 100 checklists, where frequent species are those on at least 10\,\% of checklists.}
 \label{tab:recipe}
@@ -198,7 +198,7 @@ full procedure (released) & a & 88.3 & 86.1 & 98.5 & 55.3 & 82.0 & 0.28 & 1,397 
 \subsection{Spatial and seasonal patterns}
 \label{sec:res-maps}
 
-\begin{figure}[htb]
+\begin{figure}[t]
 \centering
 \includegraphics[width=\linewidth]{figures/richness_seasons.pdf}
 \caption{Left: number of bird species with a score of 0.1 or higher in late June (week 24) on a 0.5\textdegree{} grid over land. Right: late June minus early January (week 1); blue marks more species in June. Classes are of unequal width.}
