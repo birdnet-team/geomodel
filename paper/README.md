@@ -3,7 +3,7 @@
 > Draft in progress. The text describes the released V4.1 model; passages in red
 > in the built PDF mark results and references that are still to be added.
 
-LaTeX source for the arXiv preprint. It was converted from a Markdown draft;
+LaTeX source of the manuscript. It was converted from a Markdown draft;
 `main.tex` and `body.tex` are the source of truth, and edits belong here.
 
 ## Layout

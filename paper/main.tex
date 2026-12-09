@@ -1,8 +1,8 @@
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-%% BirdNET Geomodel -- arXiv preprint
+%% BirdNET Geomodel -- manuscript
 %%
 %% Build:  latexmk -pdf main.tex      (or: make)
-%% Style:  arxiv.sty (arXiv preprint template, vendored in this folder)
+%% Style:  arxiv.sty (vendored in this folder), title block redefined below
 %% Engine: pdfLaTeX + BibTeX (natbib).  Do not switch to biber -- arXiv and the
 %%         local toolchain both expect a BibTeX .bbl.
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
@@ -10,13 +10,28 @@
 
 \usepackage{arxiv}
 
-% Running header: short title left, "Preprint" right, page number centered below.
-\renewcommand{\shorttitle}{BirdNET Geomodel}
-\renewcommand{\headeright}{Preprint}
+% No running header; page number centered below.
+\renewcommand{\shorttitle}{}
+\renewcommand{\headeright}{}
+\renewcommand{\undertitle}{}
 \fancyhf{}
-\lhead{\scshape\footnotesize BirdNET Geomodel}
-\rhead{\scshape\footnotesize \headeright}
+\renewcommand{\headrulewidth}{0pt}
 \cfoot{\thepage}
+% Title block: title, authors on one line, affiliations, without rules.
+\makeatletter
+\renewcommand{\@maketitle}{%
+  \vbox{\hsize\textwidth\linewidth\hsize\centering
+    {\Large\bfseries \@title\par}
+    \vskip 0.14in
+    {\normalsize \@author\par}
+    \vskip 0.08in
+    {\footnotesize \affiliations\par}
+    \vskip 0.12in}}
+\makeatother
+\newcommand{\affiliations}{%
+  \textsuperscript{1}\,Chemnitz University of Technology, Germany;
+  \textsuperscript{2}\,Cornell K.\ Lisa Yang Center for Conservation Bioacoustics, USA;
+  \textsuperscript{3}\,Museum für Naturkunde Berlin, Germany}
 
 \usepackage[utf8]{inputenc}
 \usepackage[T1]{fontenc}
@@ -89,34 +104,18 @@
 \renewcommand{\textfraction}{0.04}
 \renewcommand{\floatpagefraction}{0.92}
 
-\title{BirdNET Geomodel:\\ Global Species Occurrence Prediction Using\\ Spatiotemporal Implicit Neural Representations}
+\title{BirdNET Geomodel: Global Species Occurrence Prediction Using\\ Spatiotemporal Implicit Neural Representations}
 
-\author{
-  Stefan Kahl\thanks{Corresponding author: \texttt{stefan.kahl@cornell.edu}}\;\textsuperscript{1,2} \\
-  \And
-  Max Mauermann\;\textsuperscript{1} \\
-  \And
-  Mario Lasseck\;\textsuperscript{2,3} \\
-  \And
-  Connor Wood\;\textsuperscript{2} \\
-  \And
-  Holger Klinck\;\textsuperscript{2} \\
-}
+\author{Stefan Kahl\textsuperscript{1,2,}\thanks{Corresponding author: \texttt{stefan.kahl@cornell.edu}},
+  Max Mauermann\textsuperscript{1},
+  Mario Lasseck\textsuperscript{2,3},
+  Connor Wood\textsuperscript{2},
+  Holger Klinck\textsuperscript{2}}
 
 \date{}
 
 \begin{document}
 \maketitle
-
-\begin{center}
-\begin{minipage}{0.9\linewidth}
-\centering\footnotesize
-\textsuperscript{1}\,Chemnitz University of Technology, Germany \\
-\textsuperscript{2}\,Cornell K.\ Lisa Yang Center for Conservation Bioacoustics, USA \\
-\textsuperscript{3}\,Museum für Naturkunde Berlin, Germany
-\end{minipage}
-\end{center}
-\vspace{1em}
 
 \begin{abstract}
 Acoustic classifiers such as BirdNET choose among more than ten thousand species, most of
