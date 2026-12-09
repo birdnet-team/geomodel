@@ -114,6 +114,8 @@ The model is queried once with the location and week of a recording, and detecti
 \section{Experiments and results}
 \label{sec:results}
 
+The model is intended as a filter for acoustic detections, and the evaluation follows this use. We first describe the reference data and the measures (Section~\ref{sec:evaluation}), and then report the effect of the filter on detections from field recordings (Section~\ref{sec:filter}) and the agreement of the scores with eBird checklist frequencies (Section~\ref{sec:res-bench}). An experiment on the training procedure (Section~\ref{sec:experiments}) and maps of the output for selected species and seasons (Section~\ref{sec:res-maps}) complete the section.
+
 \subsection{Evaluation data and measures}
 \label{sec:evaluation}
 
@@ -194,7 +196,7 @@ full procedure (released) & a & 88.3 & 86.1 & 98.5 & 55.3 & 82.0 & 0.28 & 1,397 
 
 \begin{figure}[t]
 \centering
-\includegraphics[width=0.9\linewidth]{figures/species_maps.pdf}
+\includegraphics[width=\linewidth]{figures/species_maps.pdf}
 \caption{Scores of twelve species in early January (week 1, left panel of each pair) and late June (week 24, right panel). Grey marks scores below the threshold of 0.1, in two classes divided at 0.02; blue marks scores that pass. Classes are of unequal width, and the map extent differs between species. Birds: Northern Cardinal (\textit{Cardinalis cardinalis}), Laughing Kookaburra (\textit{Dacelo novaeguineae}), European Robin (\textit{Erithacus rubecula}), Dark-eyed Junco (\textit{Junco hyemalis}), Barn Swallow (\textit{Hirundo rustica}), Amur Falcon (\textit{Falco amurensis}), European Bee-eater (\textit{Merops apiaster}) and Blackpoll Warbler (\textit{Setophaga striata}). Other taxa: Red Deer (\textit{Cervus elaphus}), Mantled Howler Monkey (\textit{Alouatta palliata}), Spring Peeper (\textit{Pseudacris crucifer}) and European Field Cricket (\textit{Gryllus campestris}).}
 \label{fig:species}
 \end{figure}

@@ -57,6 +57,12 @@
 % around figures. Appendix tables are pinned with [H] instead of relying on
 % float barriers, which forced half-empty pages before section breaks.
 \raggedbottom
+% No single lines of a paragraph at the top or bottom of a page, and no
+% paragraph that ends in a line shorter than a quarter of the text width.
+\widowpenalty=10000
+\clubpenalty=10000
+\displaywidowpenalty=10000
+\AtBeginDocument{\setlength{\parfillskip}{0pt plus 0.75\textwidth}}
 % Pseudocode listings float as "Algorithm N" rather than as figures.
 \floatstyle{ruled}
 \newfloat{algorithm}{tbp}{loa}
