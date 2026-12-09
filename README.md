@@ -10,7 +10,7 @@
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.10+-blue.svg" alt="Python 3.10+"></a>
   <a href="https://pytorch.org/"><img src="https://img.shields.io/badge/PyTorch-2.0+-ee4c2c.svg" alt="PyTorch"></a>
   <a href="https://birdnet-team.github.io/geomodel/"><img src="https://img.shields.io/badge/docs-mkdocs-blue.svg" alt="Documentation"></a>
-  <a href="https://github.com/birdnet-team/geomodel/releases"><img src="https://img.shields.io/badge/version-4.0-blue.svg" alt="Version 4.0"></a>
+  <a href="https://github.com/birdnet-team/geomodel/releases"><img src="https://img.shields.io/badge/version-4.1-blue.svg" alt="Version 4.1"></a>
   <img src="https://img.shields.io/badge/species-17%2C612-brightgreen" alt="17,612 species">
 </p>
 
@@ -59,8 +59,8 @@ The [releases page](https://github.com/birdnet-team/geomodel/releases) has a PyT
 checkpoint with its label file, and ONNX, LiteRT, TorchScript and Core ML exports.
 
 ```bash
-python predict.py BirdNET+_Geomodel_V4.0_Global_17K.pt --lat 50.83 --lon 12.92 --week 22
-python predict.py BirdNET+_Geomodel_V4.0_Global_17K.pt --lat 50.83 --lon 12.92 --week -1   # whole year
+python predict.py BirdNET+_Geomodel_V4.1_Global_17K.pt --lat 50.83 --lon 12.92 --week 22
+python predict.py BirdNET+_Geomodel_V4.1_Global_17K.pt --lat 50.83 --lon 12.92 --week -1   # whole year
 ```
 
 The exports take one float32 tensor `[batch, 3]` (latitude, longitude, week) and
@@ -100,7 +100,7 @@ eBird frequencies ► 6 ebird ─► evaluation/ (benchmark, GeoScore v2)
 The teacher (`train_teacher.py`) learns encounter rates from coordinates, week and
 habitat. Habitat lets it carry what it learns from well-observed places to similar,
 poorly observed ones. The student (`distill.py`) is the released model. It sees only
-coordinates and week and learns the teacher's predictions everywhere on land, limited
+coordinates and week and learns the mean prediction of three teachers everywhere on land, limited
 to a few hundred kilometers around each species' records. `package.py` adds the
 score curve (with a separate anchor for non-birds) and the rules for humans and
 domestic animals. `convert.py` writes the exports.

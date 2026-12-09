@@ -68,6 +68,15 @@ TFLite INT8 file also rounded activations, which moved some scores by a lot at
 places far from the data ([Export](export.md)). FP32 files are provided in ONNX, TFLite and TorchScript, FP16 files in ONNX
 and TFLite.
 
+## From V4.0 to V4.1
+
+V4.1 has the same input, outputs, labels and file formats as V4.0; replace the file.
+Scores change by model, not by meaning: the recommended line stays 0.1. V4.1 passes
+fewer migrants out of season, hides fewer regular species at their own location and
+keeps seabirds off the land
+([Training](training.md#several-teachers-and-the-neighbourhood-mean)); the
+[benchmark](../evaluation/benchmark.md) has the numbers of both.
+
 ## Checking an integration
 
 Run the same place and week through your integration and through `predict.py`. The
@@ -75,7 +84,7 @@ scores should match to about 1e-4 for FP32 files, 0.01 for ONNX FP16 (somewhat m
 for TFLite FP16) and 0.2 for INT8:
 
 ```bash
-python predict.py BirdNET+_Geomodel_V4.0_Global_17K.pt --lat 50.83 --lon 12.92 --week 22 --top-k 20
+python predict.py BirdNET+_Geomodel_V4.1_Global_17K.pt --lat 50.83 --lon 12.92 --week 22 --top-k 20
 ```
 
 ## Old checkpoints

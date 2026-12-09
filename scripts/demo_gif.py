@@ -1,6 +1,6 @@
 """The animated range maps in the README: several species, 48 weeks, one GIF.
 
-    python scripts/demo_gif.py release/BirdNET+_Geomodel_V4.0_Global_17K.pt --output demo_migrants.gif
+    python scripts/demo_gif.py release/BirdNET+_Geomodel_V4.1_Global_17K.pt --output demo_migrants.gif
     python scripts/demo_gif.py CHECKPOINT --species "Barn Swallow" "Arctic Tern" --cols 2
 
 Species are given by common or scientific name (case-insensitive substring of the

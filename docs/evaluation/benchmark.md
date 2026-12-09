@@ -2,7 +2,7 @@
 
 ```bash
 python -m evaluation.benchmark runs/student/student.pt data/benchmark/bench_20k --out student_bench.json
-python -m evaluation.benchmark release/BirdNET+_Geomodel_V4.0_Global_17K.pt data/benchmark/bench_20k --taxonomy taxonomy.csv
+python -m evaluation.benchmark release/BirdNET+_Geomodel_V4.1_Global_17K.pt data/benchmark/bench_20k --taxonomy taxonomy.csv
 python -m evaluation.benchmark runs/teacher/teacher.pt data/benchmark/bench_20k --habitat data/ee/habitat_res5.parquet
 python -m evaluation.benchmark BirdNET_Geomodel_V3.0.4.pt data/benchmark/bench_20k --labels BirdNET_Geomodel_V3.0.4_labels.txt
 ```
@@ -71,5 +71,6 @@ Reference values on the 2,325-cell benchmark:
 | V4.0 | 84.3 | 86.2 | 98.2 | 51.8 | 80.1 |
 | V4.0, int8 weights | 84.0 | 86.4 | 98.2 | 52.2 | 80.2 |
 | V4.0 teacher | 86.3 | 86.7 | 97.1 | 55.4 | 81.4 |
+| V4.1 | 86.1 | 88.3 | 98.5 | 55.3 | 82.0 |
 
 The teacher sees habitat, the released student only coordinates and week.

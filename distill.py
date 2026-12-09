@@ -3,9 +3,10 @@
     python distill.py data/train.npz runs/teacher/teacher.pt data/ee/habitat_res5.parquet runs/student \\
         --population data/ee/population_res5.parquet --benchmark data/benchmark/bench_20k --int8-check
 
-The defaults are the release recipe (network scale 1.1, FiLM width 64, bottleneck 272,
-16 coordinate harmonics, envelope 4°, ocean rule, the profiles in data/ubiquitous.csv,
-150,000 steps).
+The defaults give the release network (scale 1.1, FiLM width 64, bottleneck 272,
+16 coordinate harmonics), envelope 4°, the ocean rule, the profiles in data/ubiquitous.csv
+and 150,000 steps. The release also uses three teachers, ``--focus``, ``--pool-km`` and the
+``--season-*`` options; docs/model/training.md has the command.
 
 A recording comes with a place and a time only, so the released model cannot take habitat as an
 input. The teacher can (``train_teacher.py``); the student learns to reproduce the

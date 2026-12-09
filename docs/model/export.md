@@ -3,7 +3,7 @@
 ## Exporting
 
 ```bash
-python convert.py --checkpoint release/BirdNET+_Geomodel_V4.0_Global_17K.pt --outdir exports \
+python convert.py --checkpoint release/BirdNET+_Geomodel_V4.1_Global_17K.pt --outdir exports \
     --formats onnx onnx_fp16 onnx_int8 torchscript
 ```
 
@@ -36,7 +36,7 @@ use built-in operators only.
 
 The release checkpoint and its labels are in `checkpoints/` (Git LFS). Publishing a
 GitHub release runs the workflow `.github/workflows/release.yml`: it converts the
-checkpoint whose version matches the tag (tag `v4.0`: `BirdNET+_Geomodel_V4.0_*.pt`)
+checkpoint whose version matches the tag (tag `v4.1`: `BirdNET+_Geomodel_V4.1_*.pt`)
 to every format with the model converter, compares each export with PyTorch, tests the
 Core ML packages on macOS and, when all tests pass, attaches the files and
 `SHA256SUMS.txt` to the release. Run it by hand with a draft release's tag to fill the
@@ -84,14 +84,14 @@ student, teacher, or a V3 release) and returns an object with `.species`,
 ```python
 from model.io import load
 
-model = load('release/BirdNET+_Geomodel_V4.0_Global_17K.pt')
+model = load('release/BirdNET+_Geomodel_V4.1_Global_17K.pt')
 scores = model.scores([50.83], [12.92], [22])[0]
 ```
 
 ## predict.py
 
 ```bash
-python predict.py release/BirdNET+_Geomodel_V4.0_Global_17K.pt --lat 50.83 --lon 12.92 --week 22
+python predict.py release/BirdNET+_Geomodel_V4.1_Global_17K.pt --lat 50.83 --lon 12.92 --week 22
 python predict.py ... --lat 50.83 --lon 12.92 --week -1 --threshold 0.05 --top-k 300
 python predict.py ... --common-species 5000 --taxonomy taxonomy.csv --output common.txt
 ```

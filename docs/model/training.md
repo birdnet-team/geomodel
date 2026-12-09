@@ -2,20 +2,26 @@
 
 Training has two steps. A teacher learns encounter rates from the records, using
 coordinates, week and habitat. A student, the released model, learns the teacher's
-predictions from coordinates and week alone.
+predictions from coordinates and week alone. The release uses three teachers that
+differ in the seed; the student learns their mean.
 
 ```bash
-python train_teacher.py data/train.npz runs/teacher --tag teacher --seed 1 \
-    --benchmark data/benchmark/bench_20k --habitat-table data/ee/habitat_res5.parquet
+for seed in 2 3 4; do
+    python train_teacher.py data/train.npz runs/teacher --tag teacher$seed --seed $seed \
+        --benchmark data/benchmark/bench_20k --habitat-table data/ee/habitat_res5.parquet
+done
 
-python distill.py data/train.npz runs/teacher/teacher.pt data/ee/habitat_res5.parquet runs/student \
-    --tag student --population data/ee/population_res5.parquet --benchmark data/benchmark/bench_20k --int8-check
+python distill.py data/train.npz runs/teacher/teacher2.pt data/ee/habitat_res5.parquet runs/student \
+    --more-teachers runs/teacher/teacher3.pt runs/teacher/teacher4.pt --tag student --seed 2 \
+    --focus 0.5 --pool-km 10 --pool-pelagic 0.1 \
+    --season-envelope 3 --season-min-count 3 --season-dark --season-sectors 30 \
+    --population data/ee/population_res5.parquet --benchmark data/benchmark/bench_20k --int8-check
 
 python package.py runs/student/student.pt taxonomy.csv data/ubiquitous.csv release \
-    --name BirdNET+_Geomodel_V4.0_Global_17K
+    --name BirdNET+_Geomodel_V4.1_Global_17K
 ```
 
-The defaults of all three scripts are the release recipe: teacher c = 40 and twelve
+These commands are the release recipe. The defaults cover the rest: teacher c = 40 and twelve
 epochs; student network scale 1.1, FiLM width 64, bottleneck 272, 16 coordinate
 harmonics, range envelope 4°, the ocean rule and the profiles in `data/ubiquitous.csv`,
 150,000 steps; score curve with slope 2.5 and anchor 0.3 % (0.1 % for non-birds). The release model
@@ -23,7 +29,8 @@ uses a training file built with the defaults of `pipeline.gbif_targets`: natural
 effort and the tiered bird source ([GBIF records](../pipeline/gbif.md#effort)); the separate non-bird anchor
 is described in [Scores](scores.md#a-separate-anchor-for-non-birds).
 
-On one RTX 4090 the teacher takes about 55 minutes and the student about 35; the
+On one RTX 4090 a teacher takes about 55 minutes and the student about 35 with one
+teacher at single points, longer with three teachers and `--pool-km`; the
 benchmark evaluation at the end of each adds about ten minutes on the CPU. The
 training file is held in memory (about 2 GB for the full data plus 3-4 GB during
 batching).
@@ -110,9 +117,28 @@ predicts each species' average rate everywhere.
 
 Each step draws 2,048 cells from the pool, every land cell of the habitat table
 (about 540,000) plus every cell of the training file (sea cells with records
-included), with a random week each. The teacher predicts every species there, and
-the student is fitted to those predictions with binary cross-entropy. No records
+included), with a random week each. The teachers predict every species there, and
+the student is fitted to their mean rate with binary cross-entropy. No records
 are used in this step.
+
+With `--focus 0.5`, half of the samples are drawn by observation effort (weight: the
+square root of the effort of a training cell) and half uniformly over the pool, so the
+student fits the places where people record more closely without giving up the rest.
+
+### Several teachers and the neighbourhood mean
+
+`--more-teachers` adds teachers trained on the same file with other seeds. Teacher
+seeds move the benchmark score by up to 1.5 points; the mean of three is steadier than
+any one of them.
+
+`--pool-km 10` fits the student to the teachers' mean rate over the cell and six points
+10 km around it. At a single point a teacher follows the local habitat, and a species
+of a lake or coast a few kilometres away can fall below the filter line there. Each
+sample takes the teachers at one of the seven points, drawn at random; the loss is
+linear in the target, so its expectation is that of the mean. A point at sea or on ice
+next to a land cell counts as the cell itself. With `--pool-pelagic 0.1`, species with
+at least 10 % of their training rows at sea learn from the cell alone, so seabirds do
+not reach inland.
 
 ### What is added to the teacher's predictions
 
@@ -126,6 +152,20 @@ places without observers inside a range (the Sahara interior, the Changtang plat
 in Tibet, the central Congo basin) are left to the teacher instead of being cut out.
 Larger enclosed areas, such as a continent's interior ringed by the records of a
 coastal bird, stay outside.
+
+**Season limits** (`--season-envelope 3 --season-min-count 3 --season-dark
+--season-sectors 30`). A teacher has no records to learn an absence from where nobody
+reports in a season, and it keeps summer visitors through the winter in such places.
+Two rules set targets to zero there, and only in cells without records of any group
+within one degree in the week and two weeks either side, so they never override
+observations. First, a species is limited to the latitudes its records reach in those
+five weeks (the outermost one-degree bands with at least three records) plus three
+degrees. Second, a species is set to zero in a box of 30 degrees longitude by 15
+degrees latitude in weeks in which observers are active there and report it far less
+often than its share over the year (at least 200 rows in the box over the year, at
+least 50 rows of its group in the five weeks, and at most 0.05 times the expected
+rows). The latitude limits are global per week, so a few wintering birds on one
+continent would otherwise keep the same latitudes open on another.
 
 **Humans and domestic animals** (`--ubiquitous`, `--population`). Their targets get a
 floor that grows with population density and built-up area, on a profile per species:
@@ -173,6 +213,10 @@ that way next to the float32 result. The difference in GeoScore is a few tenths.
 | | `--patience N` | keep the epoch with the lowest validation loss, stop N epochs after it |
 | | `--week-harmonics`, `--coord-harmonics`, `--scale` | network shape |
 | `distill.py` | `--envelope 0` | no range envelope |
+| | without `--more-teachers` | one teacher |
+| | `--pool-km 0` | targets at the cell alone |
+| | `--focus 0` | samples uniform over the pool |
+| | without the `--season-*` options | no season limits |
 | | `--no-ocean` | no ocean rule |
 | | `--scale`, `--film`, `--bottleneck`, `--coord-harmonics` | network shape and size |
 | `package.py` | `--nonbird-f0 0.003` | one anchor for all species |

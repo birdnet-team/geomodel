@@ -1,7 +1,7 @@
 """Turn a student checkpoint into a release checkpoint for ``convert.py`` and ``predict.py``.
 
     python package.py runs/student/student.pt TAXONOMY.csv data/ubiquitous.csv release/ \\
-        --name BirdNET+_Geomodel_V4.0_Global_17K
+        --name BirdNET+_Geomodel_V4.1_Global_17K
 
 Writes ``OUT_DIR/NAME.pt`` and ``OUT_DIR/NAME_labels.txt`` (BirdNET id, scientific
 name, common name; one line per output, in output order).
