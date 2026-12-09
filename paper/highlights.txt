@@ -1,0 +1,5 @@
+A 10 MB network scores 17,612 species by latitude, longitude and week of year
+Trained on effort-normalised encounter rates from open occurrence records
+Teachers use environmental data; a distilled student needs coordinates only
+A fixed score of 0.1 serves as a location filter for acoustic detections
+More than 98 % of regularly reported bird species pass the filter
