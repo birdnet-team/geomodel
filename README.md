@@ -15,8 +15,8 @@
 </p>
 
 <p align="center">
-  Spatiotemporal species occurrence prediction for post-filtering BirdNET acoustic detections.<br>
-  Predicts which species are likely to occur at a given location and week of the year.
+  Spatiotemporal species encounter rate prediction for post-filtering BirdNET acoustic detections.<br>
+  Predicts how likely each species is to be encountered at a given location and week of the year.
 </p>
 
 <p align="center">

@@ -18,10 +18,10 @@ authors:
   - family-names: Klinck
     given-names: Holger
 abstract: >-
-  Spatiotemporal species occurrence prediction for
+  Spatiotemporal species encounter rate prediction for
   post-filtering BirdNET acoustic detections. Predicts
-  which species are likely to occur at a given location
-  and week of the year.
+  how likely each species is to be encountered at a
+  given location and week of the year.
 license: MIT
 url: https://github.com/birdnet-team/geomodel
 year: 2026
