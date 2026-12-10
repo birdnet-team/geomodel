@@ -6,7 +6,7 @@
 # Every export is compared with the PyTorch model (test_geomodel.py); the Core ML models are
 # tested on macOS, the only OS that runs them. Assets are uploaded only when all tests passed.
 #
-# The tag selects the checkpoint: tag v4.0 -> checkpoints/BirdNET+_Geomodel_V4.0_*.pt, with
+# The tag selects the checkpoint: tag v4.1 -> checkpoints/BirdNET+_Geomodel_V4.1_*.pt, with
 # its labels in checkpoints/<name>_labels.txt.
 #
 # Runs when a release is published. To fill a draft release before publishing, run it by hand

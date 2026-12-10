@@ -4,12 +4,12 @@
                                      [--compare V3.pt --compare-labels V3_labels.txt] [--species barswa --weeks 21 24]
 
 Uses the eBird checklist benchmark (``pipeline.ebird``): ``BENCHMARK_cells.parquet``
-(``cell_id, lat, lng, n_w01..n_w48`` complete checklists per week) and
+(``cell_id, lat, lng, n_w01..n_w48`` complete checklists a year per week, ten-year average) and
 ``BENCHMARK_freq.parquet`` (``cell_id, ebird_code, week, freq``). Every
 (cell, species) whose frequency reaches >= 5 % in some week of that cell is
 looked at, with
 
-* off-season weeks: >= 50 checklists and frequency 0, an observed seasonal absence;
+* off-season weeks: >= 50 checklists a year (about 500 in ten years) and frequency 0, an observed seasonal absence;
 * in-season weeks: frequency >= 5 %.
 
 Reported, north and south of the equator: ``leak``, the share of off-season

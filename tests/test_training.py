@@ -1,10 +1,10 @@
 import numpy as np
 import torch
 
-from distill import envelope_mask, fill_gaps, quantize_weights
+from distill import box_index, effort_free, envelope_mask, fill_gaps, quantize_weights, season_limits, sector_absence
 from model.model import create_model
 from training.data import HELD_OUT, TRAIN, VALIDATION, TrainingData
-from training.ocean import antarctic_cells, ice_cap_cells, ice_mask, marine_species, near_sea, open_ocean
+from training.ocean import antarctic_cells, ice_cap_cells, ice_mask, marine_species, near_sea, open_ocean, sea_share
 from training.ubiquitous import load_ubiquitous, profile_scores
 
 
@@ -55,6 +55,65 @@ def test_envelope_leaves_out_held_out_cells(tiny_training_file):
     assert env[2, int(-33.9 + 90), int(151.2 + 180)]
 
 
+def test_season_limits():
+    from types import SimpleNamespace
+    # species 0 at 50.5 N in weeks 20-24 and at 70.5 N in week 2; species 1 (resident) at 70.5 N all
+    # year; bird records reach 70.5 N in every week, so species 0's summer limit is set, its winter one not
+    cells = np.array([50.5, 70.5, -20.5], np.float32)
+    rows, cols = [], []
+    for w in range(1, 49):
+        rows.append((1, w)); cols.append([1])
+    for w in range(20, 25):
+        rows.append((0, w)); cols.append([0])
+    cols[rows.index((1, 2))].append(0)                 # species 0 also at 70.5 N in week 2
+    rows.append((2, 22)); cols.append([1])   # southern record of the resident in week 22
+    ptr = np.cumsum([0] + [len(c) for c in cols])
+    d = SimpleNamespace(ptr=ptr, col=np.array([c for cc in cols for c in cc], np.int64),
+                        row_cell=np.array([r[0] for r in rows]), row_week=np.array([r[1] for r in rows], np.float32),
+                        row_group=np.zeros(len(rows), np.int64), cell_lat=cells, n_species=2, groups=['Aves'],
+                        species_group=np.zeros(2, np.int64))
+    north, south = season_limits(d, margin=1, min_rows=1)
+    assert north[0, 21] == 52 and south[0, 21] == 49     # bins 140 (50-51 N), +-1 degree
+    assert north[0, 1] == 90                              # week 2: its record is the northernmost
+    assert north[0, 35] == 90                             # no records in weeks 34-38: no limit
+    assert north[1, 21] == 90 and south[1, 21] == -90     # the resident's records are the group's extremes
+    # with a count threshold: week 22 sees all five summer records (weeks 20-24), week 21 only four
+    north, _ = season_limits(d, margin=1, min_rows=1, min_count=5)
+    assert north[0, 21] == 52 and north[0, 20] == 90
+
+    d.cell_lng = np.array([179.5, 10.5, 10.5], np.float32)
+    dark = effort_free(d).numpy()
+    assert not dark[21, 140, 359] and not dark[21, 141, 0]  # the bin of 50.5 N 179.5 E and its neighbour across 180
+    assert dark[21, 120, 359] and dark[21, 142, 357]        # 30.5 N; two bins away
+    assert not dark[0, 160, 190] and dark[10, 140, 359]      # resident all year; summer records only in weeks 20-24
+
+
+def test_sector_absence():
+    from types import SimpleNamespace
+    # three boxes in the 60-75 N band: A (10 E) and B (40 E) observed all year, C (100 E) observed in summer only.
+    # Species 0 is a summer visitor (weeks 20-30) in all three; species 1 is resident in A and B.
+    cells = np.array([62.5, 62.5, 62.5], np.float32)
+    lngs = np.array([10.5, 40.5, 100.5], np.float32)
+    rows, cols = [], []
+    for c in (0, 1):
+        for w in range(1, 49):
+            for _ in range(3):
+                rows.append((c, w)); cols.append([1] + ([0] if 20 <= w <= 30 else []))
+    for w in range(20, 31):
+        rows.append((2, w)); cols.append([0])
+    ptr = np.cumsum([0] + [len(c) for c in cols])
+    d = SimpleNamespace(ptr=ptr, col=np.array([c for cc in cols for c in cc], np.int64),
+                        row_cell=np.array([r[0] for r in rows]), row_week=np.array([r[1] for r in rows], np.float32),
+                        row_group=np.zeros(len(rows), np.int64), cell_lat=cells, cell_lng=lngs, n_species=2,
+                        groups=['Aves'], species_group=np.zeros(2, np.int64))
+    a = sector_absence(d, 30, min_rows=10, min_group=5).numpy()
+    A, B, C = box_index(cells, lngs, 30)
+    assert a[0, 1, A] and a[0, 1, B] and not a[0, 24, A]   # summer visitor: absent in winter, present in summer
+    assert not a[1, :, A].any()                            # resident never absent
+    assert a[0, 1, C]                                      # unobserved in winter: takes the band's verdict
+    assert not a[0, 24, C]
+
+
 def test_open_ocean_and_marine_species(tiny_training_file):
     assert open_ocean([0.0, 50.83], [-150.0, 12.92]).tolist() == [True, False]
     data = TrainingData(str(tiny_training_file))
@@ -73,6 +132,8 @@ def test_marine_species_found_at_sea(tiny_training_file, tmp_path):
     data = TrainingData(str(path))
     assert marine_species(data, min_rows=1).tolist() == [False, False, True, False, False]
     assert not marine_species(data, min_rows=1, skip_cells=np.array([False, False, False, True])).any()
+    assert sea_share(data).tolist() == [0.0, 0.0, 0.5, 0.0, 0.0]  # species 2: one row on land, one at sea
+    assert not sea_share(data, skip_cells=np.array([False, False, False, True])).any()
 
 
 def test_weight_rounding_matches_int8_grid():

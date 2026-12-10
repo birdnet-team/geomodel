@@ -10,6 +10,7 @@ data/*
 !data/ubiquitous.csv
 !data/name_splits.csv
 !data/name_evidence.csv
+!data/domestic_forms.csv
 species-data/
 runs/
 

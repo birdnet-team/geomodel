@@ -4,8 +4,8 @@ message: >-
   If you use this software, please cite it using the
   metadata from this file.
 type: software
-version: "4.0"
-date-released: "2026-11-30"
+version: "4.1"
+date-released: "2026-12-09"
 authors:
   - family-names: Kahl
     given-names: Stefan

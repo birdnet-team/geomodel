@@ -1,7 +1,7 @@
 """Turn a student checkpoint into a release checkpoint for ``convert.py`` and ``predict.py``.
 
     python package.py runs/student/student.pt TAXONOMY.csv data/ubiquitous.csv release/ \\
-        --name BirdNET+_Geomodel_V4.0_Global_17K
+        --name BirdNET+_Geomodel_V4.1_Global_17K
 
 Writes ``OUT_DIR/NAME.pt`` and ``OUT_DIR/NAME_labels.txt`` (BirdNET id, scientific
 name, common name; one line per output, in output order).
@@ -81,7 +81,8 @@ def main(argv=None) -> None:
         n_species=len(species), n_env_features=env_outputs(ckpt['state']), model_scale=train_args['scale'],
         coord_harmonics=train_args.get('harmonics', 16), week_harmonics=train_args.get('week_harmonics', 8),
         habitat_head=bool(train_args.get('habitat_head')), species_bottleneck=train_args.get('bottleneck'),
-        film_dim=train_args.get('film'))
+        film_dim=train_args.get('film'), encoder_blocks=train_args.get('encoder_blocks'),
+        species_head_blocks=train_args.get('head_blocks'))
     release = dict(
         model_config=config, model_state_dict=ckpt['state'],
         species_vocab=dict(species_to_idx={s: i for i, s in enumerate(species)},

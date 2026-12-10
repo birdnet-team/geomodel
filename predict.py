@@ -1,6 +1,6 @@
 """Species list for a place and week, or a globally balanced list of common species.
 
-    python predict.py release/BirdNET+_Geomodel_V4.0_Global_17K.pt --lat 50.83 --lon 12.92 --week 22
+    python predict.py release/BirdNET+_Geomodel_V4.1_Global_17K.pt --lat 50.83 --lon 12.92 --week 22
     python predict.py ... --lat 50.83 --lon 12.92 --week -1          # whole year (maximum over weeks)
     python predict.py ... --common-species 5000 --output common.txt
 

@@ -154,10 +154,21 @@ def marine_species(data, buffer_km: float = 25.0, min_rows: int = 5,
     Cells with habitat data are land, whatever the land mask says. ``skip_cells``
     (boolean per cell) leaves cells out, e.g. those held out near benchmark cells.
     """
+    return sea_counts(data, buffer_km, skip_cells)[0] >= min_rows
+
+
+def sea_share(data, buffer_km: float = 25.0, skip_cells: np.ndarray | None = None) -> np.ndarray:
+    """Per species: share of its training rows in open-ocean cells (storm petrels 0.6, terns 0.03-0.07)."""
+    sea, total = sea_counts(data, buffer_km, skip_cells)
+    return sea / np.maximum(total, 1)
+
+
+def sea_counts(data, buffer_km: float = 25.0, skip_cells: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """Per species: training rows in open-ocean cells and in all cells."""
     sea_cell = open_ocean(data.cell_lat, data.cell_lng, buffer_km) & ~data.cell_has_habitat
-    if skip_cells is not None:
-        sea_cell = sea_cell & ~skip_cells
-    sea_row = sea_cell[data.row_cell]
-    entries = np.repeat(sea_row, np.diff(data.ptr))
-    counts = np.bincount(data.col[entries], minlength=data.n_species)
-    return counts >= min_rows
+    keep = np.ones(len(sea_cell), bool) if skip_cells is None else ~skip_cells
+    entries = np.repeat((sea_cell & keep)[data.row_cell], np.diff(data.ptr))
+    sea = np.bincount(data.col[entries], minlength=data.n_species)
+    total = np.bincount(data.col if skip_cells is None else data.col[np.repeat(keep[data.row_cell], np.diff(data.ptr))],
+                        minlength=data.n_species)
+    return sea, total

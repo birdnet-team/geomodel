@@ -58,12 +58,24 @@ stage 1 kept the reported name, stage 3 assigns each record
 1. by its reported name, if that is the scientific name or an alias of exactly one
    model species. A subspecies that is now a species is matched by genus and
    subspecies epithet: "Corvus corone cornix" is a Hooded Crow (*Corvus cornix*).
+   Such records link the binomial to that species only if GBIF matched the trinomial
+   as a name of its own, a subspecies or a synonym of the species it became. GBIF
+   matched the two records of "Vireo olivaceus griseus" to the Red-eyed Vireo, as no
+   such subspecies exists, so they do not link it to the White-eyed Vireo.
    A binomial without subspecies that has such a split species goes by a vote in the
-   H3 resolution-2 region. Three kinds of record vote: records of the binomial with
+   H3 resolution-2 region. Four kinds of record vote: records of the binomial with
    a subspecies that is a model species, records under the name of a species split
-   from it, and records of the binomial with any other subspecies, which count for
+   from it, records of the binomial with any other subspecies, which count for
    the species of their GBIF key ("Anser fabalis rossicus" has the key of the Tundra
-   Bean Goose, *Anser serrirostris*) or else for the binomial's own species. The binomial goes to the species with the majority
+   Bean Goose, *Anser serrirostris*) or else for the binomial's own species, and
+   records of the binomial without a subspecies from datasets with at least 5 records
+   under the name of a species split from it, which count for the binomial's own
+   species. Such a dataset does not lump, so its "Circus cyaneus" records in Denmark
+   are Hen Harriers and outvote the few records there named "Circus hudsonius" (the
+   Northern Harrier of the Americas). Their records under another name of the
+   binomial's own species count too: eBird reports the Kentish Plover as "Anarhynchus
+   alexandrinus", and its records in Taiwan show that the plain "Charadrius
+   alexandrinus" of other datasets there are Kentish Plovers. The binomial goes to the species with the majority
    if there are at least 5 votes. eBird's checklists report the American Yellow
    Warbler as "Setophaga petechia"; where other datasets report "Setophaga aestiva",
    these records are American Yellow Warblers, and where they report Caribbean
@@ -71,11 +83,15 @@ stage 1 kept the reported name, stage 3 assigns each record
    that has records under the name of the species that won: eBird reports the
    Iberian Chiffchaff as "Phylloscopus ibericus", so its "Phylloscopus collybita"
    is the Common Chiffchaff everywhere;
-2. otherwise by its species key, to the model species that the name-matched records
+2. without a reported name, by the name of its species key: where that name is split
+   by region, the region's vote applies as above. A bird atlas that publishes GBIF's
+   key for Northern Red-billed Hornbill in South Africa, where GBIF still lumps it with
+   the Southern Red-billed Hornbill, reports Southern Red-billed Hornbills;
+3. otherwise by its species key, to the model species that the name-matched records
    with that key belong to, in the same H3 resolution-2 region if there are any there
    and overall if not. A lumped key is split by place this way: moorhens in Europe,
    gallinules in the Americas;
-3. otherwise by its species key through the stage-2 table.
+4. otherwise by its species key through the stage-2 table.
 
 #### Evidence for split names
 
@@ -85,7 +101,7 @@ reported name means in a region: the Western Marsh Wren is reported as "Cistotho
 palustris" throughout. `--name-evidence` adds votes from outside the download: a CSV
 `name, region, birdnet_id, n` with the number of records of a model species in an
 H3 resolution-2 region, counted for the reported name that covers it.
-`data/name_evidence.csv` holds these counts for 330 reported names. It is made from
+`data/name_evidence.csv` holds these counts for 307 reported names. It is made from
 the coordinates of sound recordings that are labelled in the model's taxonomy:
 
 ```bash
@@ -95,14 +111,46 @@ python -m pipeline.name_evidence data/gbif_map data/species.csv recordings.parqu
 
 The names and the species each can mean come from the subspecies records in the
 stage-1 output and from `data/name_splits.csv` (`reported_name, scientific_name`),
-which lists splits that no subspecies record shows. A region without enough votes
-takes the species that the decided regions within two rings of it voted for, if one
+which lists splits that no subspecies record shows, including former subspecies whose
+trinomial GBIF does not know. Where these recordings alone
+reach the vote rule (at least 5 and a majority), they decide the region: records under
+a split name follow the taxonomy of their dataset, which can draw the split elsewhere
+(records named "Piaya mexicana" in Veracruz, where the model's Mexican Squirrel Cuckoo
+does not occur). A region with fewer votes, all for one species, takes that species.
+Any other region without enough votes takes the species that the decided regions
+within two rings of it went to, each weighted by its votes for that species, if one
 has the majority.
+
+Domestic forms split from a wild species need one more rule. Pets are recorded where
+people live, so in the Netherlands many records of "Mustela putorius furo" (Domestic
+Ferret) surround the plain "Mustela putorius" records of polecats, and in France
+records of "Canis familiaris" outnumber those of wolves. `--domestic data/domestic_forms.csv`
+lists the domestic forms (dog, cat, ferret). They get no votes in a region where the
+wild species has records under its own name or recordings, so there the plain name
+stays with the wild species. Elsewhere, for example for "Mustela putorius" in New Zealand,
+where only feral ferrets live, the votes stand. A domestic form takes a region only by
+the vote rule, not with fewer votes or from its neighbours: two dog records in Norway
+leave its "Canis lupus" records with the wolf.
+
+A name that is no model species' name or alias belongs to a species outside the model.
+"Limenitis camilla" (White Admiral) is linked to the Southern White Admiral by a
+subspecies record, and "Junonia coenia" (Common Buckeye) to the Gray Buckeye. Such a
+name casts no votes, and its records do not teach what its GBIF key means. Its records
+go by their key: to the key's species if that is a model species, otherwise nowhere.
+Votes in a few regions would otherwise carry all records of the key to the related
+species, worldwide.
+
+A subspecies label can also be wrong. 21 European datasets file 326 Little Bitterns as
+"Ixobrychus minutus dubius", the subspecies that became the Black-backed Bittern of
+Australia. A record with a subspecies epithet names a split species only within
+3,000 km of a region where that species is recorded under its own name or in
+recordings. Farther away it neither votes nor goes to the split species. A split
+species without such records keeps all its subspecies records.
 
 Stage 3 writes the votes and the decisions next to the targets for review:
 `name_votes.parquet` (`name, region, birdnet_id, kind, votes`, with `kind` one of
-`subspecies`, `split name`, `other subspecies`, `evidence`) and `name_regions.parquet`
-(`name, region, birdnet_id, how`, with `how` either `vote` or `neighbours`). Regions
+`subspecies`, `split name`, `other subspecies`, `own name`, `evidence`) and `name_regions.parquet`
+(`name, region, birdnet_id, how`, with `how` one of `evidence`, `vote`, `few votes`, `neighbours`). Regions
 are H3 resolution-2 indexes.
 
 ### Observer-days
@@ -191,4 +239,7 @@ the model has not seen ([Held-out years](../evaluation/held_out_years.md)).
 
 `grp` is `Aves` for birds and the taxon group (or `Other` with naturalist or modeled effort)
 for the rest. The stage runs in [DuckDB](https://duckdb.org); `--mem`, `--threads`
-and `--temp-limit` bound memory, cores and spill space.
+and `--temp-limit` bound memory, cores and spill space. The full GBIF download gives about
+2 billion observer-day rows, which spill about 100 GB with a few GB of memory. `--chunks N` runs
+the large steps in N parts, by observer for the bulk-upload and list-like checks and by cell for
+the counts, with the same result and about 1/N of the spill.

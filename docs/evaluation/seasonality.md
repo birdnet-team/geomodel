@@ -13,7 +13,8 @@ eBird benchmark.
 For every benchmark cell and every species whose frequency there reaches at least
 5 % in some week:
 
-- an **off-season week** is a week with at least 50 eBird checklists and frequency 0, an
+- an **off-season week** is a week with at least 50 eBird checklists a year (ten-year
+  average, about 500 checklists in all) and frequency 0, an
   observed absence;
 - an **in-season week** is a week with frequency of at least 5 %.
 

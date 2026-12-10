@@ -1,10 +1,9 @@
 # BirdNET Geomodel paper source
 
-> This paper describes V3 (union labels, label propagation, the environment
-> auxiliary task). V4 changes the targets, the training and the outputs. Its methods
-> are documented in `docs/` until a V4 report replaces this one.
+> Draft in progress. The text describes the released V4.1 model; passages in red
+> in the built PDF mark results and references that are still to be added.
 
-LaTeX source for the arXiv preprint. It was converted from a Markdown draft;
+LaTeX source of the manuscript. It was converted from a Markdown draft;
 `main.tex` and `body.tex` are the source of truth, and edits belong here.
 
 ## Layout

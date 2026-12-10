@@ -1,8 +1,8 @@
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-%% BirdNET Geomodel -- arXiv preprint
+%% BirdNET Geomodel -- manuscript
 %%
 %% Build:  latexmk -pdf main.tex      (or: make)
-%% Style:  arxiv.sty (arXiv preprint template, vendored in this folder)
+%% Style:  arxiv.sty (vendored in this folder), title block redefined below
 %% Engine: pdfLaTeX + BibTeX (natbib).  Do not switch to biber -- arXiv and the
 %%         local toolchain both expect a BibTeX .bbl.
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
@@ -10,13 +10,28 @@
 
 \usepackage{arxiv}
 
-% Running header: short title left, "Preprint" right, page number centered below.
-\renewcommand{\shorttitle}{BirdNET Geomodel}
-\renewcommand{\headeright}{Preprint}
+% No running header; page number centered below.
+\renewcommand{\shorttitle}{}
+\renewcommand{\headeright}{}
+\renewcommand{\undertitle}{}
 \fancyhf{}
-\lhead{\scshape\footnotesize BirdNET Geomodel}
-\rhead{\scshape\footnotesize \headeright}
+\renewcommand{\headrulewidth}{0pt}
 \cfoot{\thepage}
+% Title block: title, authors on one line, affiliations, without rules.
+\makeatletter
+\renewcommand{\@maketitle}{%
+  \vbox{\hsize\textwidth\linewidth\hsize\centering
+    {\Large\bfseries \@title\par}
+    \vskip 0.14in
+    {\normalsize \@author\par}
+    \vskip 0.08in
+    {\footnotesize \affiliations\par}
+    \vskip 0.12in}}
+\makeatother
+\newcommand{\affiliations}{%
+  \textsuperscript{1}\,Chemnitz University of Technology, Germany;
+  \textsuperscript{2}\,Cornell K.\ Lisa Yang Center for Conservation Bioacoustics, USA;
+  \textsuperscript{3}\,Museum für Naturkunde Berlin, Germany}
 
 \usepackage[utf8]{inputenc}
 \usepackage[T1]{fontenc}
@@ -35,14 +50,21 @@
 \usepackage{caption}
 \usepackage{subcaption}
 \usepackage{float}
+\usepackage{placeins}
 % Keeps a short lead-in sentence on the same page as the table it introduces.
 \usepackage{needspace}
 % Do not stretch short pages to full height; the alternative leaves large gaps
 % around figures. Appendix tables are pinned with [H] instead of relying on
 % float barriers, which forced half-empty pages before section breaks.
 \raggedbottom
+% No single lines of a paragraph at the top or bottom of a page, and no
+% paragraph that ends in a line shorter than a quarter of the text width.
+\widowpenalty=10000
+\clubpenalty=10000
+\displaywidowpenalty=10000
+\AtBeginDocument{\setlength{\parfillskip}{0pt plus 0.75\textwidth}}
 % Pseudocode listings float as "Algorithm N" rather than as figures.
-\floatstyle{plain}
+\floatstyle{ruled}
 \newfloat{algorithm}{tbp}{loa}
 \floatname{algorithm}{Algorithm}
 \usepackage{url}
@@ -54,12 +76,19 @@
 
 \graphicspath{{figures/}}
 
+% Draft markers; all three print nothing special once \draftfalse is set.
+\newif\ifdraft \drafttrue
+\newcommand{\prov}[1]{\ifdraft\textcolor{blue!70!black}{#1}\else#1\fi}
+\newcommand{\todo}[1]{\ifdraft\textcolor{red!70!black}{[#1]}\fi}
+\newcommand{\needcite}[1]{\ifdraft\textcolor{red!70!black}{(cite: #1)}\fi}
+\newcommand{\figtodo}[1]{\ifdraft\begin{center}\fbox{\parbox{0.9\linewidth}{\centering\footnotesize\textcolor{red!70!black}{Figure to come: #1}}}\end{center}\fi}
+
 \hypersetup{
   colorlinks=true,
   linkcolor=black,
   citecolor=black,
   urlcolor=blue!60!black,
-  pdftitle={BirdNET Geomodel: Global Species Occurrence Prediction Using Spatiotemporal Implicit Neural Representations},
+  pdftitle={BirdNET Geomodel: Global Species Encounter Rate Prediction Using Spatiotemporal Implicit Neural Representations},
   pdfauthor={Stefan Kahl, Max Mauermann, Mario Lasseck, Connor Wood, Holger Klinck},
 }
 
@@ -72,74 +101,54 @@
 \setlength{\@fptop}{0pt plus 1fil}
 \setlength{\@fpbot}{0pt plus 1fil}
 \makeatother
-% Subfigure labels: small, upright, close to the panel.
-\captionsetup[subfigure]{font=footnotesize, skip=2pt}
 % X columns wrap ragged-right; justified text in narrow columns looks poor.
 \renewcommand{\tabularxcolumn}[1]{m{#1}}
 \newcolumntype{L}{>{\raggedright\arraybackslash}X}
 
-\title{BirdNET Geomodel: Global Species Occurrence Prediction\\
-       Using Spatiotemporal Implicit Neural Representations}
+% Let a tall figure share its page with text.
+\renewcommand{\topfraction}{0.95}
+\renewcommand{\textfraction}{0.04}
+\renewcommand{\floatpagefraction}{0.92}
 
-\author{
-  Stefan Kahl\thanks{Corresponding author: \texttt{stefan.kahl@cornell.edu}}\;\textsuperscript{1,2} \\
-  \And
-  Max Mauermann\;\textsuperscript{1} \\
-  \And
-  Mario Lasseck\;\textsuperscript{2,3} \\
-  \And
-  Connor Wood\;\textsuperscript{2} \\
-  \And
-  Holger Klinck\;\textsuperscript{2} \\
-}
+\title{BirdNET Geomodel: Global Species Encounter Rate Prediction Using\\ Spatiotemporal Implicit Neural Representations}
+
+\author{Stefan Kahl\textsuperscript{1,2,}\thanks{Corresponding author: \texttt{stefan.kahl@cornell.edu}},
+  Max Mauermann\textsuperscript{1},
+  Mario Lasseck\textsuperscript{2,3},
+  Connor Wood\textsuperscript{2},
+  Holger Klinck\textsuperscript{2}}
 
 \date{}
 
 \begin{document}
 \maketitle
 
-\begin{center}
-\begin{minipage}{0.9\linewidth}
-\centering\footnotesize
-\textsuperscript{1}\,Chemnitz University of Technology, Germany \quad
-\textsuperscript{2}\,Cornell K.\ Lisa Yang Center for Conservation Bioacoustics, USA \quad
-\textsuperscript{3}\,Museum für Naturkunde Berlin, Germany
-\end{minipage}
-\end{center}
-\vspace{1em}
-
 \begin{abstract}
-Species distribution models are essential tools for biodiversity monitoring and
-conservation planning. Almost all of them share three properties that make them
-impractical inside a real-time acoustic classification pipeline: they model one species
-at a time, they produce a single static range surface with no temporal dimension, and
-they require environmental covariates at inference. We present BirdNET Geomodel, a
-multi-task neural network that predicts occurrence probability jointly for over 10,000
-species (birds and non-avian taxa) and for each of 48 weeks of the year, from latitude,
-longitude, and week alone. One set of weights therefore yields 48 occurrence surfaces per
-species, capturing migration, breeding phenology, and seasonal range contraction without
-fitting a separate model per species or per time slice. A shared encoder with
-multi-harmonic coordinate encoding and FiLM-based temporal conditioning feeds a species
-head and an auxiliary environmental head; the resulting model occupies roughly 7\,MB in
-FP16 and runs on mobile and embedded devices. A staged ablation identifies ecologically
-constrained label propagation as the dominant design choice, tripling mean average
-precision in sparsely observed regions, and shows that the loss function governs
-probability calibration far more than species ranking. Against eBird Status and Trends,
-the model reproduces range geometry and seasonal migration without environmental inputs,
-reaching a mean AUC of 0.975 across ten species at two contrasting times of year. We then
-apply it as a post-filter to the top-3 predictions of the BirdNET classifier on 100,032
-globally balanced app submissions: it removes about a quarter of the classifier's second-
-and third-ranked alternatives, but leaves 95\% of its primary identifications and 98\% of
-its high-confidence predictions untouched. The filter acts on the uncertain tail of the
-candidate list and rarely contradicts a confident prediction.
+Acoustic classifiers such as BirdNET choose among more than ten thousand species, most of
+which cannot occur at the place and time of a given recording. We describe the BirdNET
+geomodel, a compact neural network that takes latitude, longitude and week of the year and
+returns a score for each of 17,612 species of birds and other animal groups. The model learns encounter rates, the share of observer effort on which a species is
+reported, from open occurrence records. Teacher networks additionally receive climate, land
+cover and elevation, so that regions with few records are predicted from environmentally
+similar ones; a student network learns their predictions from coordinates and week alone and
+is released in a file of less than 10\,MB. Rates are
+rescaled to a score on which 0.1 marks the same encounter rate for all species of a taxonomic
+group. Applied to detections from 100,000 recordings of the BirdNET app, the model
+removes 42\,\% of the detections that are likely false and 3\,\% of those that are likely
+true. Against eBird checklist frequencies at 2,325 grid
+cells, more than 98\,\% of the species reported on at least 1\,\% of the checklists of a cell
+and week score 0.1 or higher; a seasonal species still passes in 23\,\% of the weeks in which
+it is absent from the checklists. Scores for taxa other than birds
+are not evaluated separately. The model is a filter for detections and not a species
+distribution model.
 \end{abstract}
 
-\keywords{species distribution modeling \and deep learning \and implicit neural
-representations \and citizen science \and multi-species prediction \and biodiversity
-monitoring}
+\keywords{bioacoustics \and species occurrence \and citizen science \and knowledge
+distillation \and implicit neural representations \and BirdNET}
 
 \input{body}
 
+\setlength{\bibsep}{1pt plus 1pt}
 \bibliographystyle{plainnat}
 \bibliography{references}
 

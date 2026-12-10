@@ -1,6 +1,6 @@
 """Export a release checkpoint to the formats other software loads.
 
-    python convert.py --checkpoint release/BirdNET+_Geomodel_V4.0_Global_17K.pt --outdir exports \
+    python convert.py --checkpoint release/BirdNET+_Geomodel_V4.1_Global_17K.pt --outdir exports \
         --formats onnx onnx_fp16 onnx_int8 torchscript
 
 Every export takes one float32 tensor ``(batch, 3)`` with the columns latitude,

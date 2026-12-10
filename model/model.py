@@ -568,6 +568,8 @@ def create_model(
     habitat_head: bool = False,
     species_bottleneck: int | None = None,
     film_dim: int | None = None,
+    encoder_blocks: int | None = None,
+    species_head_blocks: int | None = None,
 ) -> BirdNETGeoModel:
     """Build a model whose size follows one continuous factor, ``model_scale``.
 
@@ -594,6 +596,12 @@ def create_model(
             control for a size budget.
         film_dim: Override the hidden width of the FiLM (week) generators
             (default: embed_dim).
+        encoder_blocks: Override the number of encoder residual blocks,
+            which the week conditions through FiLM (default: 4 scaled by
+            ``model_scale``).
+        species_head_blocks: Override the number of residual blocks in the
+            species head, which have no week conditioning; 0 is allowed
+            (default: 2 scaled by ``model_scale``).
     """
     embed_dim = max(64, round(512 * model_scale / 64) * 64)
     species_head_dim = embed_dim
@@ -601,8 +609,10 @@ def create_model(
         species_bottleneck = max(32, round(128 * model_scale / 32) * 32)
     env_head_dim = max(64, round(256 * model_scale / 64) * 64)
 
-    encoder_blocks = max(1, round(4 * model_scale))
-    species_head_blocks = max(1, round(2 * model_scale))
+    if encoder_blocks is None:
+        encoder_blocks = max(1, round(4 * model_scale))
+    if species_head_blocks is None:
+        species_head_blocks = max(1, round(2 * model_scale))
     env_head_blocks = max(1, round(1 * model_scale))
 
     # dropout grows slightly with size
