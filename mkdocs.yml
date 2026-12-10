@@ -1,5 +1,5 @@
 site_name: BirdNET Geomodel
-site_description: Spatiotemporal species occurrence prediction for post-filtering BirdNET acoustic detections
+site_description: Species encounter rate prediction through spatiotemporal implicit neural representations, for post-filtering BirdNET acoustic detections
 site_author: BirdNET-Team
 site_url: https://birdnet-team.github.io/geomodel/
 

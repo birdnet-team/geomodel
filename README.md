@@ -15,8 +15,8 @@
 </p>
 
 <p align="center">
-  Spatiotemporal species occurrence prediction for post-filtering BirdNET acoustic detections.<br>
-  Predicts which species are likely to occur at a given location and week of the year.
+  Species encounter rate prediction through spatiotemporal implicit neural representations.<br>
+  Predicts how likely each species is to be encountered at a given location and week of the year, for post-filtering BirdNET acoustic detections.
 </p>
 
 <p align="center">
@@ -157,7 +157,7 @@ richness, species lists and weekly bar charts for any place. Start it locally wi
 
 ```bibtex
 @misc{birdnet-geomodel,
-  title={Spatiotemporal species occurrence prediction for post-filtering BirdNET acoustic detections},
+  title={BirdNET Geomodel: Global Species Encounter Rate Prediction Using Spatiotemporal Implicit Neural Representations},
   author={Kahl, Stefan and Mauermann, Max and Lasseck, Mario and Wood, Connor and Klinck, Holger},
   year={2026},
   url={https://github.com/birdnet-team/geomodel}
