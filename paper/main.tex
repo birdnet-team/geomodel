@@ -125,21 +125,20 @@
 
 \begin{abstract}
 Acoustic classifiers such as BirdNET choose among more than ten thousand species, most of
-which cannot occur at the place and time of a given recording. We describe the BirdNET
-geomodel, a compact neural network that takes latitude, longitude and week of the year and
-returns a score for 17,612 species of birds and other animals. The model learns encounter rates, the share of observer effort on which a species is
-reported, from open occurrence records. Teacher networks also receive climate, land
-cover and elevation, so that regions with few records are predicted from environmentally
-similar ones; a student network learns their predictions from coordinates and week alone and
-is released in a file under 10\,MB. Rates are
-rescaled to a score on which 0.1 marks the same encounter rate for all species of a taxonomic
-group. Applied to detections in 100,000 BirdNET app recordings, the model
-removes 42\,\% of likely false and 3\,\% of likely true detections. Against eBird checklist frequencies at 2,325 grid
-cells, more than 98\,\% of the species reported on at least 1\,\% of the checklists of a cell
-and week score 0.1 or higher, and about 95\,\% when all records within 150\,km of these cells are withheld
-from training, although the lists then hold more unreported species; a seasonal species still passes in 23\,\% of the weeks in which
-no checklist reports it. Other taxa are not evaluated separately. The model is a filter for detections and not a species
-distribution model.
+which cannot occur at the place and time of a given recording. A filter for their detections
+has to judge how often a species is encountered there, for every class and region, from
+coordinates and date alone, and on the device. We describe the BirdNET geomodel, which meets
+them with three design choices. It learns encounter rates, the share of observer
+effort on which a species is reported, from open occurrence records. Teacher networks also
+receive climate, land cover and elevation, and a student network learns their predictions from
+coordinates and week alone. The student returns a score for 17,612 species in a file under 10\,MB, with one threshold of 0.1 for all species of a taxonomic group.
+Applied to detections in 100,000 app recordings, the filter removes 42\,\% of likely
+false and 3\,\% of likely true detections. Against eBird checklist frequencies,
+more than 98\,\% of the species reported on at least 1\,\% of the checklists of a cell and week
+pass, and about 95\,\% when all training records within 150\,km of these cells are withheld.
+Presence targets instead of encounter rates lose much of the seasonal change. The covariates
+add little where records exist but matter where they are withheld. A seasonal species still passes in 23\,\% of the weeks in which no
+checklist reports it. The model is a filter for detections and not a species distribution model.
 \end{abstract}
 
 \keywords{bioacoustics \and species occurrence \and citizen science \and knowledge
